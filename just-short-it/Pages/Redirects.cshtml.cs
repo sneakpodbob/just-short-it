@@ -13,9 +13,8 @@ public class RedirectsModel : PageModel
 
     private string? BaseUrl { get; }
     private SqliteUrlStore Db { get; }
-    private readonly ILogger<RedirectsModel> _logger;
 
-    public RedirectsModel(IConfiguration configuration, IWebHostEnvironment env, SqliteUrlStore db, ILogger<RedirectsModel> logger)
+    public RedirectsModel(IConfiguration configuration, IWebHostEnvironment env, SqliteUrlStore db)
     {
         if (!env.IsDevelopment())
         {
@@ -24,7 +23,6 @@ public class RedirectsModel : PageModel
         }
 
         Db = db;
-        _logger = logger;
     }
 
     private string GetEffectiveBaseUrl() =>
@@ -46,7 +44,6 @@ public class RedirectsModel : PageModel
     public async Task<IActionResult> OnPostDeleteAsync(string id)
     {
         await Db.DeleteAsync(id);
-        _logger.LogInformation("Redirect {RedirectId} deleted from redirects management page.", id);
         return RedirectToPage();
     }
 

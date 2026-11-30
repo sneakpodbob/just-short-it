@@ -96,7 +96,7 @@ Alle App-spezifischen Umgebungsvariablen verwenden das Präfix `JSI_`.
 
 Zusätzlich wichtig:
 
-- `ASPNETCORE_URLS` steuert den Listen-Port (im Container standardmäßig `http://+:8081`).
+- `ASPNETCORE_URLS` steuert den Listen-Port (im Container standardmäßig `http://+:8081;http://127.0.0.1:8082`).
 
 ### Laufzeitmodi (Development vs. Production)
 
@@ -178,19 +178,20 @@ Hinweise:
 
 ```bash
 docker run -p 8081:8081 \
+           --log-driver local --log-opt max-size=10m --log-opt max-file=3 \
            -e JSI_BaseUrl=<deine-url> \
            -e JSI_Account__Username=<dein-benutzername> \
            -e 'JSI_Account__PasswordHash=<bcrypt-hash>' \
            -e 'JSI_Account__PasswordSalt=<dein-salt>' \
-           --health-cmd='curl -f http://localhost:8081/health/ready || exit 1' \
+           --health-cmd='curl -f http://127.0.0.1:8082/health/ready || exit 1' \
            --health-interval=30s \
            --health-timeout=5s \
            --health-retries=3 \
            --health-start-period=15s \
-           sneakpodbob/just-short-it:latest
+           ghcr.io/sneakpodbob/just-short-it:latest
 ```
 
-Der Container lauscht auf Port `8081`.
+Der Container lauscht auf Port `8081`. Die Health Checks nutzen den separaten Loopback-Port `8082`.
 
 Hinweis: BCrypt-Hashes enthalten `$`. In Shells wie Bash sollte der komplette `KEY=WERT`-Ausdruck daher quotiert werden, damit `$` nicht als Variablenersetzung ausgewertet wird.
 
@@ -202,7 +203,7 @@ version: '3.4'
 services:
   just-short-it:
     container_name: JustShortIt
-    image: sneakpodbob/just-short-it:latest
+    image: ghcr.io/sneakpodbob/just-short-it:latest
     ports:
       - "8081:8081"
     environment:
@@ -210,8 +211,13 @@ services:
       JSI_Account__Username: <dein-benutzername>
       JSI_Account__PasswordHash: $$2b$$12$$<bcrypt-hash-rest>
       JSI_Account__PasswordSalt: <dein-salt>
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8081/health/ready"]
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8082/health/ready"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -237,7 +243,7 @@ version: '3.4'
 services:
   just-short-it:
     container_name: JustShortIt
-    image: sneakpodbob/just-short-it:latest
+    image: ghcr.io/sneakpodbob/just-short-it:latest
     ports:
       - "8081:8081"
     environment:
@@ -248,8 +254,13 @@ services:
       JSI_Sqlite__Path: /app/data/justshortit.db
     volumes:
       - jsi-data:/app/data
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8081/health/ready"]
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8082/health/ready"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -267,7 +278,9 @@ Die App ist auf Betrieb hinter einem Reverse Proxy ausgelegt:
 - vertraut auf einen Proxy-Hop (`ForwardLimit = 1`)
 - TLS-Terminierung soll am Proxy erfolgen (z. B. NGINX, Traefik, Caddy)
 
-Die Health-Check-Endpunkte (`/health/live`, `/health/ready`) geben diagnostische Details wie die Anzahl gespeicherter Redirects und freien Speicherplatz zurück und sollten daher nicht öffentlich zugänglich sein. Es wird empfohlen, am Reverse Proxy den Zugriff auf `/health/` auf interne IPs und Monitoring-Systeme zu beschränken und alle anderen Anfragen zu blockieren. Der Docker-Health-Check läuft direkt im Container und umgeht den Proxy, sodass er davon nicht beeinträchtigt wird.
+`/health/live` und `/health/ready` sind nur unter `http://127.0.0.1:8082` erreichbar und geben ausschließlich den HTTP-Status zurück. Liveness prüft, ob die App antwortet. Readiness prüft, ob die Redirect-Tabelle lesbar ist. Im Docker-Betrieb läuft der Health Check im Container. Wenn du `ASPNETCORE_URLS` überschreibst, füge `http://127.0.0.1:8082` zu den Adressen hinzu und leite den Proxy weiterhin auf den App-Port `8081`.
+
+Die App schreibt Betriebsereignisse auf die Konsole. Die Docker-Beispiele begrenzen die Logs mit dem `local`-Treiber auf drei Dateien à 10 MB. Verwende denselben `logging`-Block für den Proxy-Container und erstelle bestehende Container mit der neuen Konfiguration neu. Deaktiviere für diese Domain das Proxy-Zugriffslog, bei NGINX etwa mit `access_log off;` im betreffenden `server`-Block. Bei einem Proxy auf dem Host rotiere die verbleibenden Fehlerlogs täglich, behalte drei Generationen und lass den Proxy seine Logdateien nach dem Rotieren neu öffnen. [Docker-Logrotation](https://docs.docker.com/engine/logging/drivers/local/) · [NGINX-Zugriffslogs](https://nginx.org/en/docs/http/ngx_http_log_module.html) · [NGINX-Logrotation](https://nginx.org/en/docs/control.html#logs)
 
 ### Sicherheits-Hinweise
 
@@ -345,7 +358,7 @@ All app-specific environment variables use the `JSI_` prefix.
 
 Also important:
 
-- `ASPNETCORE_URLS` controls the listen address (inside container defaults to `http://+:8081`).
+- `ASPNETCORE_URLS` controls the listen address (inside container defaults to `http://+:8081;http://127.0.0.1:8082`).
 
 ### Runtime Modes (Development vs Production)
 
@@ -427,19 +440,20 @@ Notes:
 
 ```bash
 docker run -p 8081:8081 \
+           --log-driver local --log-opt max-size=10m --log-opt max-file=3 \
            -e JSI_BaseUrl=<your-url> \
            -e JSI_Account__Username=<your-username> \
            -e 'JSI_Account__PasswordHash=<bcrypt-hash>' \
            -e 'JSI_Account__PasswordSalt=<your-salt>' \
-           --health-cmd='curl -f http://localhost:8081/health/ready || exit 1' \
+           --health-cmd='curl -f http://127.0.0.1:8082/health/ready || exit 1' \
            --health-interval=30s \
            --health-timeout=5s \
            --health-retries=3 \
            --health-start-period=15s \
-           sneakpodbob/just-short-it:latest
+           ghcr.io/sneakpodbob/just-short-it:latest
 ```
 
-The container listens on port `8081`.
+The container serves the app on port `8081`. Health checks use the separate loopback port `8082`.
 
 Note: BCrypt hashes contain `$`. In shells such as Bash, quote the full `KEY=VALUE` expression so `$` is passed through literally instead of being treated as variable interpolation.
 
@@ -451,7 +465,7 @@ version: '3.4'
 services:
   just-short-it:
     container_name: JustShortIt
-    image: sneakpodbob/just-short-it:latest
+    image: ghcr.io/sneakpodbob/just-short-it:latest
     ports:
       - "8081:8081"
     environment:
@@ -459,8 +473,13 @@ services:
       JSI_Account__Username: <your-username>
       JSI_Account__PasswordHash: $$2b$$12$$<bcrypt-hash-rest>
       JSI_Account__PasswordSalt: <your-salt>
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8081/health/ready"]
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8082/health/ready"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -486,7 +505,7 @@ version: '3.4'
 services:
   just-short-it:
     container_name: JustShortIt
-    image: sneakpodbob/just-short-it:latest
+    image: ghcr.io/sneakpodbob/just-short-it:latest
     ports:
       - "8081:8081"
     environment:
@@ -497,8 +516,13 @@ services:
       JSI_Sqlite__Path: /app/data/justshortit.db
     volumes:
       - jsi-data:/app/data
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8081/health/ready"]
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8082/health/ready"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -516,7 +540,9 @@ The app is designed to run behind a reverse proxy:
 - trusts one proxy hop (`ForwardLimit = 1`)
 - expects TLS termination at the proxy (for example NGINX, Traefik, Caddy)
 
-The health check endpoints (`/health/live`, `/health/ready`) return diagnostic details such as the stored redirect count and available disk space, so they should not be publicly reachable. It is recommended to restrict access to `/health/` at the reverse proxy to internal IPs and monitoring systems, and deny all other requests. The Docker health check runs directly inside the container and bypasses the proxy, so it is unaffected by this restriction.
+`/health/live` and `/health/ready` are only available at `http://127.0.0.1:8082` and return the HTTP status alone. Liveness checks that the app responds. Readiness checks that SQLite can read the redirect table. Docker runs the probe inside the container. If you override `ASPNETCORE_URLS`, include `http://127.0.0.1:8082` and keep the proxy pointed at the app listener on port `8081`.
+
+The app writes operational events to stdout. The Docker examples use the `local` driver to retain three files of up to 10 MB per container. Apply the same `logging` block to a containerized proxy and recreate any existing containers to pick up the settings. Disable the proxy access log for this hostname, for example with `access_log off;` in its NGINX `server` block. For a host-based proxy, rotate remaining error logs daily, retain three rotations, and have the proxy reopen the files after rotation. [Docker log rotation](https://docs.docker.com/engine/logging/drivers/local/) · [NGINX access logging](https://nginx.org/en/docs/http/ngx_http_log_module.html) · [NGINX log rotation](https://nginx.org/en/docs/control.html#logs)
 
 ### Security notes
 

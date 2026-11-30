@@ -20,8 +20,12 @@ public class LogoutModel : PageModel
     /// <returns>A redirect to the index page after cookie sign-out.</returns>
     public async Task<IActionResult> OnPostAsync()
     {
-        _logger.LogInformation("User {Username} signed out.", User.Identity?.Name ?? "unknown");
         await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        if (User.Identity?.IsAuthenticated == true)
+        {
+            _logger.LogInformation("Owner signed out.");
+        }
+
         return RedirectToPage("Index");
     }
 

@@ -4,14 +4,11 @@ using JustShortIt.Service;
 using JustShortIt.Service.HealthChecks;
 using Coravel;
 using Microsoft.AspNetCore.Authentication.Cookies;
-using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Serilog;
 using Serilog.Events;
 using System.Security.Cryptography;
-using System.Text.Json;
 
 Log.Logger = new LoggerConfiguration()
     .MinimumLevel.Information()
@@ -73,30 +70,6 @@ try
         account = builder.Configuration.GetSection("Account").Get<ConfiguredAccount>();
     }
 
-    static string MaskSecret(string? value)
-    {
-        if (string.IsNullOrEmpty(value))
-        {
-            return "<empty>";
-        }
-
-        const int prefixLength = 6;
-        const int suffixLength = 4;
-
-        if (value.Length <= prefixLength + suffixLength)
-        {
-            var visiblePrefixLength = Math.Min(3, value.Length);
-            return $"{value[..visiblePrefixLength]}...({value.Length} chars)";
-        }
-
-        return $"{value[..prefixLength]}...{value[^suffixLength..]} ({value.Length} chars)";
-    }
-
-    static int CountOccurrences(string? value, char needle)
-    {
-        return string.IsNullOrEmpty(value) ? 0 : value.Count(c => c == needle);
-    }
-
     // Check if everything is configured (right)
     if (!builder.Environment.IsDevelopment() &&
         (string.IsNullOrEmpty(baseUrl) || !Uri.IsWellFormedUriString(baseUrl, UriKind.Absolute)))
@@ -111,46 +84,18 @@ try
         string.IsNullOrEmpty(account.PasswordHash) ||
         string.IsNullOrEmpty(account.PasswordSalt))
     {
-        Log.Warning(
-            "Account config diagnostics: UsernameLength={UsernameLength}, HashLength={HashLength}, HashPreview={HashPreview}, HashDollarCount={HashDollarCount}, HashStartsWith2={HashStartsWith2}, HashContainsWhitespace={HashContainsWhitespace}, HashContainsQuotes={HashContainsQuotes}, SaltLength={SaltLength}, SaltPreview={SaltPreview}, SaltContainsWhitespace={SaltContainsWhitespace}, SaltContainsQuotes={SaltContainsQuotes}",
-            account?.Username?.Length ?? 0,
-            account?.PasswordHash?.Length ?? 0,
-            MaskSecret(account?.PasswordHash),
-            CountOccurrences(account?.PasswordHash, '$'),
-            account?.PasswordHash?.StartsWith("$2", StringComparison.Ordinal) ?? false,
-            account?.PasswordHash?.Any(char.IsWhiteSpace) ?? false,
-            account?.PasswordHash?.IndexOfAny(['\'', '"']) >= 0,
-            account?.PasswordSalt?.Length ?? 0,
-            MaskSecret(account?.PasswordSalt),
-            account?.PasswordSalt?.Any(char.IsWhiteSpace) ?? false,
-            account?.PasswordSalt?.IndexOfAny(['\'', '"']) >= 0);
-
-        Log.Fatal("Startup validation failed: account credentials are not configured.");
+        Log.Fatal("Configure JSI_Account__Username, JSI_Account__PasswordHash and JSI_Account__PasswordSalt.");
         throw new ApplicationException(
             "Credentials not set, please provide JSI_Account__Username, JSI_Account__PasswordHash and JSI_Account__PasswordSalt.");
     }
 
     try
     {
-        var result = BCrypt.Net.BCrypt.InterrogateHash(account.PasswordHash);
-        Log.Information("Password hash interrogation successful. Version: {Version}, Work Factor: {WorkFactor}, Settings: {Settings}",
-            result.Version, result.WorkFactor, result.Settings ?? "null");
+        BCrypt.Net.BCrypt.InterrogateHash(account.PasswordHash);
     }
-    catch (Exception ex)
+    catch (Exception)
     {
-        Log.Information(
-            "Account hash diagnostics: HashLength={HashLength}, HashPreview={HashPreview}, HashDollarCount={HashDollarCount}, HashStartsWith2={HashStartsWith2}, HashContainsWhitespace={HashContainsWhitespace}, HashContainsQuotes={HashContainsQuotes}, SaltLength={SaltLength}, SaltPreview={SaltPreview}, SaltContainsWhitespace={SaltContainsWhitespace}, SaltContainsQuotes={SaltContainsQuotes}",
-            account.PasswordHash.Length,
-            MaskSecret(account.PasswordHash),
-            CountOccurrences(account.PasswordHash, '$'),
-            account.PasswordHash.StartsWith("$2", StringComparison.Ordinal),
-            account.PasswordHash.Any(char.IsWhiteSpace),
-            account.PasswordHash.IndexOfAny(['\'', '"']) >= 0,
-            account.PasswordSalt.Length,
-            MaskSecret(account.PasswordSalt),
-            account.PasswordSalt.Any(char.IsWhiteSpace),
-            account.PasswordSalt.IndexOfAny(['\'', '"']) >= 0);
-        Log.Fatal(ex, "Startup validation failed: JSI_Account__PasswordHash is not a valid BCrypt hash.");
+        Log.Fatal("JSI_Account__PasswordHash must contain a valid BCrypt hash. Generate one with Tools/CreateHash.");
         throw new ApplicationException(
             "JSI_Account__PasswordHash is not a valid BCrypt hash. Generate one using the Tools/CreateHash utility.");
     }
@@ -158,7 +103,6 @@ try
     // Set up SQLite persistence
     Directory.CreateDirectory(Path.GetDirectoryName(databasePath) ?? AppContext.BaseDirectory);
     builder.Services.AddDbContext<JustShortItDbContext>(options => options.UseSqlite($"Data Source={databasePath}"));
-    builder.Services.AddSingleton(sqlite);
     builder.Services.AddSingleton<IReservedIdProvider, ReservedIdProvider>();
     builder.Services.AddScoped<SqliteUrlStore>();
     builder.Services.AddScoped<SqliteMaintenanceRepository>();
@@ -169,7 +113,6 @@ try
     builder.Services.AddScheduler();
     builder.Services.AddTransient<ExpiredRedirectCleanupInvocable>();
     builder.Services.AddTransient<SqliteMaintenanceInvocable>();
-    Log.Information("Running with SQLite persistence at {DatabasePath}.", databasePath);
 
     // Add Authentication
     var sessionVersion = builder.Configuration["Account:SessionVersion"] ?? string.Empty;
@@ -181,8 +124,7 @@ try
     });
 
     builder.Services.AddHealthChecks()
-        .AddCheck<SqliteHealthCheck>("sqlite", tags: ["ready"])
-        .AddCheck<DiskSpaceHealthCheck>("disk-space", tags: ["live", "ready"]);
+        .AddCheck<SqliteHealthCheck>("sqlite");
 
     builder.Services.Configure<ForwardedHeadersOptions>(options =>
     {
@@ -198,7 +140,7 @@ try
     });
 
     var app = builder.Build();
-    app.UseSerilogRequestLogging();
+    app.MapPrivateHealthProbes();
 
     Log.Information("Application startup complete. Environment: {EnvironmentName}", app.Environment.EnvironmentName);
 
@@ -273,7 +215,19 @@ try
     app.UseCors();
 
     // Configure the HTTP request pipeline.
-    if (!app.Environment.IsDevelopment()) app.UseExceptionHandler("/Error");
+    if (!app.Environment.IsDevelopment())
+    {
+        app.UseExceptionHandler(new ExceptionHandlerOptions
+        {
+            ExceptionHandlingPath = "/Error",
+            SuppressDiagnosticsCallback = context =>
+            {
+                Log.Error("Request {RequestId} failed ({ExceptionType}).",
+                    context.HttpContext.TraceIdentifier, context.Exception.GetType().Name);
+                return true;
+            }
+        });
+    }
 
     app.UseForwardedHeaders();
     app.UseStaticFiles();
@@ -282,73 +236,15 @@ try
     app.UseAuthorization();
     app.MapRazorPages();
 
-    // Liveness probe — only checks that the process is alive and has disk space.
-    // Safe to use as a Kubernetes livenessProbe; never causes a restart due to
-    // a transient database issue.
-    app.MapHealthChecks("/health/live", new HealthCheckOptions
-    {
-        Predicate = check => check.Tags.Contains("live"),
-        ResultStatusCodes =
-        {
-            [HealthStatus.Healthy] = StatusCodes.Status200OK,
-            [HealthStatus.Degraded] = StatusCodes.Status200OK,
-            [HealthStatus.Unhealthy] = StatusCodes.Status503ServiceUnavailable
-        }
-    });
-
-    // Readiness probe — checks all dependencies needed to serve traffic.
-    // Use as a Kubernetes readinessProbe so the pod leaves the load-balancer
-    // rotation until the database is available.
-    app.MapHealthChecks("/health/ready", new HealthCheckOptions
-    {
-        Predicate = check => check.Tags.Contains("ready"),
-        ResponseWriter = WriteHealthCheckResponse,
-        ResultStatusCodes =
-        {
-            [HealthStatus.Healthy] = StatusCodes.Status200OK,
-            [HealthStatus.Degraded] = StatusCodes.Status200OK,
-            [HealthStatus.Unhealthy] = StatusCodes.Status503ServiceUnavailable
-        }
-    });
-
     app.Run();
 }
 catch (Exception ex)
 {
-    Log.Fatal(ex, "Application terminated unexpectedly during startup or execution.");
-    throw;
+    Log.Fatal("Application terminated during startup or execution ({ExceptionType}).", ex.GetType().Name);
+    Environment.ExitCode = 1;
 }
 finally
 {
     Log.CloseAndFlush();
-}
-
-return;
-
-static Task WriteHealthCheckResponse(HttpContext context, HealthReport report)
-{
-    context.Response.ContentType = "application/json";
-
-    var response = new
-    {
-        status = report.Status.ToString(),
-        duration_ms = report.TotalDuration.TotalMilliseconds,
-        checks = report.Entries.Select(e => new
-        {
-            name = e.Key,
-            status = e.Value.Status.ToString(),
-            description = e.Value.Description,
-            duration_ms = e.Value.Duration.TotalMilliseconds,
-            data = e.Value.Data,
-            exception = e.Value.Exception?.Message
-        })
-    };
-
-    return context.Response.WriteAsync(
-        JsonSerializer.Serialize(response, new JsonSerializerOptions
-        {
-            WriteIndented = true,
-            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
-        }));
 }
 

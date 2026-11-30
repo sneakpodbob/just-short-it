@@ -25,21 +25,14 @@ public sealed class SqliteHealthCheck : IHealthCheck
         {
             await using var scope = _scopeFactory.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<JustShortItDbContext>();
+            db.Database.SetCommandTimeout(2);
 
-            var canConnect = await db.Database.CanConnectAsync(cancellationToken);
-            if (!canConnect)
-                return HealthCheckResult.Unhealthy("Cannot connect to the SQLite database.");
-
-            var redirectCount = await db.Redirects.CountAsync(cancellationToken);
-
-            return HealthCheckResult.Healthy(data: new Dictionary<string, object>
-            {
-                ["redirect_count"] = redirectCount
-            });
+            await db.Redirects.AnyAsync(cancellationToken);
+            return HealthCheckResult.Healthy();
         }
-        catch (Exception ex)
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
-            return HealthCheckResult.Unhealthy("SQLite health check threw an exception.", ex);
+            return HealthCheckResult.Unhealthy("SQLite readiness check failed.");
         }
     }
 }

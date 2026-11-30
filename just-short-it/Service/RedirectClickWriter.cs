@@ -61,7 +61,8 @@ public sealed class RedirectClickWriter(
             }
             catch (Exception ex) when (ex is SqliteException or DbUpdateException)
             {
-                logger.LogWarning(ex, "Could not save {ClickCount} queued clicks. Retrying the batch.", batch.Count);
+                logger.LogWarning("Could not save {ClickCount} queued clicks ({ExceptionType}). Retrying the batch.",
+                    batch.Count, ex.GetType().Name);
             }
 
             await Task.Delay(RetryDelay, stoppingToken);

@@ -20,7 +20,6 @@ public class UrlsModel : PageModel
 
     private string? BaseUrl { get; }
     private SqliteUrlStore Db { get; }
-    private readonly ILogger<UrlsModel> _logger;
 
     /// <summary>
     /// Creates the page model and resolves the externally visible base URL used for generated links.
@@ -28,11 +27,10 @@ public class UrlsModel : PageModel
     /// <param name="configuration">Application configuration containing the production <c>BaseUrl</c> setting.</param>
     /// <param name="env">Host environment used to determine whether dynamic host-based URLs are allowed.</param>
     /// <param name="db">URL store used for ID generation and persistence.</param>
-    /// <param name="logger">Logger used to record URL creation events and errors.</param>
     /// <exception cref="InvalidOperationException">
     /// Thrown when running outside development and <c>BaseUrl</c> is missing or cannot be resolved as an absolute URI.
     /// </exception>
-    public UrlsModel(IConfiguration configuration, IWebHostEnvironment env, SqliteUrlStore db, ILogger<UrlsModel> logger)
+    public UrlsModel(IConfiguration configuration, IWebHostEnvironment env, SqliteUrlStore db)
     {
         if (!env.IsDevelopment())
         {
@@ -40,7 +38,6 @@ public class UrlsModel : PageModel
             BaseUrl = new Uri(configuredBaseUrl ?? throw new InvalidOperationException("BaseUrl not configured correctly."), UriKind.Absolute).ToString();
         }
         Db = db;
-        _logger = logger;
     }
 
     /// <summary>
@@ -81,7 +78,6 @@ public class UrlsModel : PageModel
         var id = Request.Form["Inspect_Id"].ToString().Trim();
         if (string.IsNullOrEmpty(id))
         {
-            _logger.LogWarning("Inspect form submission rejected due to missing ID.");
             ModelState.AddModelError("Inspect_Id", "ID is a required field");
             await EnsureFormModelInitializedAsync();
             return Page();
@@ -89,7 +85,6 @@ public class UrlsModel : PageModel
 
         if (!RedirectIdRegex.IsMatch(id))
         {
-            _logger.LogWarning("Inspect form submission rejected due to invalid ID format.");
             ModelState.AddModelError("Inspect_Id", "ID format is invalid.");
             await EnsureFormModelInitializedAsync();
             return Page();
@@ -97,11 +92,9 @@ public class UrlsModel : PageModel
 
         if (await Db.ExistsAsync(id))
         {
-            _logger.LogInformation("Inspect form redirected to details for ID {RedirectId}.", id);
             return RedirectToPage("Inspect", new { Id = id });
         }
 
-        _logger.LogWarning("Inspect form lookup failed because ID {RedirectId} does not exist.", id);
         ModelState.AddModelError("Inspect_Id", "ID does not exist");
         await EnsureFormModelInitializedAsync();
         return Page();
@@ -126,21 +119,18 @@ public class UrlsModel : PageModel
 
         if (!RedirectIdRegex.IsMatch(id))
         {
-            _logger.LogWarning("URL creation rejected due to invalid ID format.");
             Message = "ID format is invalid.";
             return Page();
         }
 
         if (!Uri.TryCreate($"{GetEffectiveBaseUrl()}{id}", UriKind.Absolute, out var link))
         {
-            _logger.LogWarning("URL creation rejected because ID {RedirectId} cannot form an absolute URL.", id);
             Message = "This ID cannot be used in a URL.";
             return Page();
         }
 
         if (!long.TryParse(Model.ExpirationDate, out var expirationDateBinary))
         {
-            _logger.LogWarning("URL creation rejected for ID {RedirectId} due to invalid expiration payload.", id);
             Message = "Expiration date is not valid.";
             return Page();
         }
@@ -152,7 +142,6 @@ public class UrlsModel : PageModel
         }
         catch (ArgumentException)
         {
-            _logger.LogWarning("URL creation rejected for ID {RedirectId} due to malformed expiration payload.", id);
             Message = "Expiration date is not valid.";
             return Page();
         }
@@ -160,14 +149,12 @@ public class UrlsModel : PageModel
         var nowUtc = DateTime.UtcNow;
         if (expirationDateUtc <= nowUtc.AddMinutes(1) || expirationDateUtc > nowUtc.AddYears(1001))
         {
-            _logger.LogWarning("URL creation rejected for ID {RedirectId} due to expiration outside accepted range.", id);
             Message = "Expiration date is outside the accepted range.";
             return Page();
         }
 
         if (!await Db.CreateAsync(id, Model.Target, expirationDateUtc))
         {
-            _logger.LogWarning("URL creation rejected because ID {RedirectId} is already taken.", id);
             Message = "This ID is already taken.";
             return Page();
         }
@@ -178,7 +165,6 @@ public class UrlsModel : PageModel
 
         Message = "URL Generated!";
         GeneratedLink = link.ToString();
-        _logger.LogInformation("Created short URL {RedirectId} for target {TargetUrl}.", id, RedactTargetForLog(Model.Target));
         await EnsureFormModelInitializedAsync();
         return Page();
     }
@@ -193,22 +179,6 @@ public class UrlsModel : PageModel
         Message = message;
         await EnsureFormModelInitializedAsync();
         return Page();
-    }
-
-    private static string RedactTargetForLog(string target)
-    {
-        if (!Uri.TryCreate(target, UriKind.Absolute, out var targetUri))
-        {
-            return "[invalid-target-url]";
-        }
-
-        var builder = new UriBuilder(targetUri)
-        {
-            Query = string.Empty,
-            Fragment = string.Empty
-        };
-
-        return builder.Uri.GetLeftPart(UriPartial.Path);
     }
 
 }

@@ -26,16 +26,14 @@ public class InspectModel : PageModel
     
     private string? BaseUrl { get; }
     private SqliteUrlStore Db { get; }
-    private readonly ILogger<InspectModel> _logger;
 
     /// <summary>
     /// Creates the inspect page model used to view and delete existing redirects.
     /// </summary>
     /// <param name="env">The web host environment.</param>
     /// <param name="db">Redirect store used for lookup and deletion.</param>
-    /// <param name="logger">Logger used to record inspect lookups and delete operations.</param>
     /// <param name="configuration">Configurations for the app</param>
-    public InspectModel(IConfiguration configuration, IWebHostEnvironment env, SqliteUrlStore db, ILogger<InspectModel> logger)
+    public InspectModel(IConfiguration configuration, IWebHostEnvironment env, SqliteUrlStore db)
     {
         if (!env.IsDevelopment())
         {
@@ -44,7 +42,6 @@ public class InspectModel : PageModel
         }
 
         Db = db;
-        _logger = logger;
     }
 
     private string GetEffectiveBaseUrl() =>
@@ -63,12 +60,10 @@ public class InspectModel : PageModel
     {
         if (Id == null)
         {
-            _logger.LogWarning("Delete request aborted because no redirect ID was provided.");
             return await OnGet(null, "Delete request without ID, aborted.");
         }
 
         await Db.DeleteAsync(Id);
-        _logger.LogInformation("Inspect delete request completed for ID {RedirectId}.", Id);
 
         return await OnGet(null, $"ID '{Id}' successfully deleted.", ReturnTo);
     }
@@ -120,12 +115,6 @@ public class InspectModel : PageModel
                     DateTimeOffset.FromUnixTimeSeconds(x.ClickedAtUtc).UtcDateTime,
                     string.IsNullOrWhiteSpace(x.Referrer) ? null : x.Referrer))
                 .ToList();
-
-            _logger.LogInformation("Inspect lookup found redirect ID {RedirectId}.", Id);
-        }
-        else
-        {
-            _logger.LogWarning("Inspect lookup could not find redirect ID {RedirectId}.", Id);
         }
 
         return Page();

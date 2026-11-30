@@ -81,7 +81,6 @@ public class SqliteUrlStore
     {
         if (_reservedIdProvider.ReservedIds.Contains(id))
         {
-            _logger.LogWarning("Create redirect rejected because ID {RedirectId} is reserved by application routing.", id);
             return false;
         }
 
@@ -92,14 +91,12 @@ public class SqliteUrlStore
         var existingRedirect = await _dbContext.Redirects.SingleOrDefaultAsync(x => x.Id == id);
         if (existingRedirect is not null && existingRedirect.ExpiresAtUtc > now)
         {
-            _logger.LogWarning("Create redirect rejected because ID {RedirectId} is already active.", id);
             return false;
         }
 
         var existingBlock = await _dbContext.BlockedRedirectIds.SingleOrDefaultAsync(x => x.Id == id);
         if (existingBlock is not null && existingBlock.ExpiresAtUtc > now)
         {
-            _logger.LogWarning("Create redirect rejected because ID {RedirectId} is still blocked until {BlockedUntilUtc}.", id, existingBlock.ExpiresAtUtc);
             return false;
         }
 
@@ -126,26 +123,12 @@ public class SqliteUrlStore
         {
             await _dbContext.SaveChangesAsync();
             await transaction.CommitAsync();
-            
-            // ReSharper disable once InvertIf
-            if (_logger.IsEnabled(LogLevel.Information))
-            {
-                // ReSharper disable once ConvertIfStatementToConditionalTernaryExpression
-                if (existingRedirect is null)
-                {
-                    _logger.LogInformation("Created redirect {RedirectId}.", id);
-                }
-                else
-                {
-                    _logger.LogInformation("Refreshed expired redirect {RedirectId}.", id);
-                }
-            }
-
+            _logger.LogInformation("Saved redirect.");
             return true;
         }
         catch (DbUpdateException)
         {
-            _logger.LogWarning("Create redirect race detected for ID {RedirectId}; operation aborted.", id);
+            _logger.LogWarning("Could not save redirect.");
             return false;
         }
     }
@@ -163,7 +146,6 @@ public class SqliteUrlStore
         var existingRedirect = await _dbContext.Redirects.SingleOrDefaultAsync(x => x.Id == id);
         if (existingRedirect is null)
         {
-            _logger.LogDebug("Delete requested for missing redirect {RedirectId}; no action taken.", id);
             return;
         }
 
@@ -175,7 +157,7 @@ public class SqliteUrlStore
 
         await _dbContext.SaveChangesAsync();
         await transaction.CommitAsync();
-        _logger.LogInformation("Deleted redirect {RedirectId}.", id);
+        _logger.LogInformation("Deleted redirect.");
     }
 
     private void SetBlockExpiration(string id, BlockedRedirectId? existingBlock, long expiresAtUtc)

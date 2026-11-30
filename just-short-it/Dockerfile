@@ -28,6 +28,8 @@ RUN apt-get update \
 COPY --from=publish /app/publish .
 RUN mkdir -p /app/data
 ENV JSI_Sqlite__Path=/app/data/justshortit.db
-ENV ASPNETCORE_URLS=http://+:8081
+ENV ASPNETCORE_URLS="http://+:8081;http://127.0.0.1:8082"
 VOLUME ["/app/data"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["curl", "-fsS", "http://127.0.0.1:8082/health/ready"]
 ENTRYPOINT ["dotnet", "JustShortIt.dll"]

@@ -20,7 +20,7 @@ public class IndexModel : PageModel
     /// </summary>
     /// <param name="db">Redirect store used to resolve short IDs to target URLs.</param>
     /// <param name="clickQueue">Queue for recording clicks in the background.</param>
-    /// <param name="logger">Logger used to record redirect hits and misses.</param>
+    /// <param name="logger">Logger used to report click queue failures.</param>
     public IndexModel(SqliteUrlStore db, RedirectClickQueue clickQueue, ILogger<IndexModel> logger)
     {
         Db = db;
@@ -56,11 +56,8 @@ public class IndexModel : PageModel
                 _logger.LogWarning("Click queue is closed during shutdown. Redirecting without recording a click.");
             }
 
-            _logger.LogInformation("Redirect hit for ID {RedirectId}.", Id);
             return Redirect(data.Target);
         }
-
-        _logger.LogWarning("Redirect miss for ID {RedirectId}.", Id);
 
         ErrorMessage = "Redirect ID not found, it may have been deleted or expired";
 

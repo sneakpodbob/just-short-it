@@ -35,7 +35,6 @@ public class LoginModel(
         var principal = authentication.Authenticate(UserModel.Username, UserModel.Password);
         if (principal is null)
         {
-            logger.LogWarning("Login failed.");
             ModelState.AddModelError(string.Empty, "Invalid Username or Password");
             return Page();
         }
