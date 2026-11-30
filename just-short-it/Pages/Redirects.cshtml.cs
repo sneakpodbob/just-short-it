@@ -11,25 +11,14 @@ public class RedirectsModel : PageModel
 {
     public IReadOnlyList<RedirectListItem> Redirects { get; private set; } = [];
 
-    private string? BaseUrl { get; }
     private SqliteUrlStore Db { get; }
+    private readonly ShortLinkBuilder _links;
 
-    public RedirectsModel(IConfiguration configuration, IWebHostEnvironment env, SqliteUrlStore db)
+    public RedirectsModel(SqliteUrlStore db, ShortLinkBuilder links)
     {
-        if (!env.IsDevelopment())
-        {
-            var configuredBaseUrl = configuration.GetValue<string>("BaseUrl");
-            BaseUrl = new Uri(configuredBaseUrl ?? throw new InvalidOperationException("BaseUrl not configured correctly."), UriKind.Absolute).ToString();
-        }
-
         Db = db;
+        _links = links;
     }
-
-    private string GetEffectiveBaseUrl() =>
-        BaseUrl ?? $"{Request.Scheme}://{Request.Host}{Request.PathBase}/";
-
-    private string BuildRedirectLink(string id) =>
-        new Uri(new Uri(GetEffectiveBaseUrl(), UriKind.Absolute), id).ToString();
 
     public async Task OnGetAsync()
     {
@@ -37,7 +26,7 @@ public class RedirectsModel : PageModel
         var clickCounts = await Db.GetClickCountsForActiveRedirectsAsync();
 
         Redirects = redirects
-            .Select(x => new RedirectListItem(x, clickCounts.GetValueOrDefault(x.Id, 0), BuildRedirectLink(x.Id)))
+            .Select(x => new RedirectListItem(x, clickCounts.GetValueOrDefault(x.Id, 0), _links.Build(Request, x.Id)))
             .ToList();
     }
 

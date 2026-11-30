@@ -1,5 +1,9 @@
 using JustShortIt.Model.Database;
+using JustShortIt.Model.Dto;
+using JustShortIt.Pages;
 using JustShortIt.Service;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -47,6 +51,7 @@ public class SqliteUrlStoreIdGenerationTests
             });
         }
 
+        dbContext.BlockedRedirectIds.Add(new BlockedRedirectId { Id = "_", ExpiresAtUtc = now + 3600 });
         await dbContext.SaveChangesAsync();
 
         var store = CreateStore(dbContext);
@@ -228,6 +233,82 @@ public class SqliteUrlStoreIdGenerationTests
         var created = await store.CreateAsync("login", "https://example.test", DateTime.UtcNow.AddHours(1));
 
         await Assert.That(created).IsFalse();
+    }
+
+    [Test]
+    public async Task CreateAsync_RejectsDotSegmentsAndInvalidWebDestinations()
+    {
+        await using var dbContext = CreateDbContext();
+        var store = CreateStore(dbContext);
+        var expiresAt = DateTime.UtcNow.AddHours(1);
+
+        foreach (var id in new[] { ".", "..", "abc\n" })
+        {
+            await Assert.That(await store.CreateAsync(id, "https://example.test", expiresAt)).IsFalse();
+        }
+
+        foreach (var target in new[] { "/relative", "ftp://example.test", "https://", "https://invalid host.test" })
+        {
+            await Assert.That(await store.CreateAsync("abc", target, expiresAt)).IsFalse();
+        }
+
+        await Assert.That(await dbContext.Redirects.AnyAsync()).IsFalse();
+        await Assert.That(await store.CreateAsync("...", "http://example.test", expiresAt)).IsTrue();
+    }
+
+    [Test]
+    public async Task LinkCreation_ResetsTheFormAndUsesTheSameUrlAsInspectAndList()
+    {
+        await using var dbContext = CreateDbContext();
+        var store = CreateStore(dbContext);
+        var links = new ShortLinkBuilder(new Uri("https://short.example/tools/short"));
+        const string target = "https://example.test/path?signature=A%2Fb%3D#section";
+        const string expected = "https://short.example/tools/short/a.b";
+        var create = new UrlsModel(store, links)
+        {
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext() },
+            Model = new UrlRedirect("a.b", target, DateTime.UtcNow.AddDays(1).ToBinary().ToString())
+        };
+        create.ModelState.SetModelValue("Model.Id", "a.b", "a.b");
+        create.ModelState.SetModelValue("Model.Target", target, target);
+        create.ModelState.MarkFieldValid("Model.Id");
+        create.ModelState.MarkFieldValid("Model.Target");
+
+        await create.OnPostAsync();
+
+        await Assert.That(create.GeneratedLink).IsEqualTo(expected);
+        await Assert.That(create.ModelState.Count).IsEqualTo(0);
+        await Assert.That(create.Model!.Id.Length).IsEqualTo(1);
+        await Assert.That(create.Model.Target).IsEmpty();
+        await Assert.That(create.Model.ExpirationDate).IsEmpty();
+
+        var inspect = new InspectModel(store, links)
+        {
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
+        };
+        await inspect.OnGet("a.b", null);
+        await Assert.That(inspect.RedirectLink).IsEqualTo(expected);
+        await Assert.That(inspect.UrlRedirect!.Target).IsEqualTo(target);
+
+        var list = new RedirectsModel(store, links)
+        {
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext() }
+        };
+        await list.OnGetAsync();
+        await Assert.That(list.Redirects.Single().RedirectLink).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task ShortLinks_UseTheDevelopmentPathBaseAndSupportStoredDotAliases()
+    {
+        var request = new DefaultHttpContext().Request;
+        request.Scheme = "http";
+        request.Host = new HostString("localhost", 5128);
+        request.PathBase = new PathString("/tools/short");
+        var links = new ShortLinkBuilder(null);
+
+        await Assert.That(links.Build(request, "a")).IsEqualTo("http://localhost:5128/tools/short/a");
+        await Assert.That(links.Build(request, "..")).IsEqualTo("http://localhost:5128/tools/short/?id=..");
     }
 
     /// <summary>

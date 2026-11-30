@@ -91,6 +91,35 @@ public class SqliteUrlStoreClickTrackingTests
     }
 
     [Test]
+    public async Task OnGetAsync_ReturnsTheFriendly404ForUnknownAndExpiredIds()
+    {
+        await using var fixture = await SqliteFixture.CreateAsync();
+        var store = CreateStore(fixture.DbContext);
+        var queue = new RedirectClickQueue();
+        var expiry = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 1;
+        fixture.DbContext.Redirects.Add(new StoredUrlRedirect
+        {
+            Id = "expired",
+            Target = "https://example.test",
+            ExpiresAtUtc = expiry,
+            CreatedAtUtc = expiry - 60
+        });
+        await fixture.DbContext.SaveChangesAsync();
+
+        foreach (var id in new[] { "missing", "expired" })
+        {
+            var index = CreateIndexPage(store, queue, null);
+            await Assert.That(await index.OnGetAsync(id) is PageResult).IsTrue();
+            await Assert.That(index.Response.StatusCode).IsEqualTo(StatusCodes.Status404NotFound);
+            await Assert.That(index.ErrorMessage).IsEqualTo("Redirect ID not found, it may have been deleted or expired");
+        }
+
+        var home = CreateIndexPage(store, queue, null);
+        await Assert.That(await home.OnGetAsync(null) is PageResult).IsTrue();
+        await Assert.That(home.Response.StatusCode).IsEqualTo(StatusCodes.Status200OK);
+    }
+
+    [Test]
     public async Task QueuedClick_ForDeletedAndRecreatedId_DoesNotAttachToNewRedirect()
     {
         await using var fixture = await SqliteFixture.CreateAsync();

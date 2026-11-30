@@ -24,31 +24,14 @@ public class InspectModel : PageModel
     public IReadOnlyList<ClickEventItem> ClickEvents { get; set; } = [];
     public string? RedirectLink { get; private set; }
     
-    private string? BaseUrl { get; }
     private SqliteUrlStore Db { get; }
+    private readonly ShortLinkBuilder _links;
 
-    /// <summary>
-    /// Creates the inspect page model used to view and delete existing redirects.
-    /// </summary>
-    /// <param name="env">The web host environment.</param>
-    /// <param name="db">Redirect store used for lookup and deletion.</param>
-    /// <param name="configuration">Configurations for the app</param>
-    public InspectModel(IConfiguration configuration, IWebHostEnvironment env, SqliteUrlStore db)
+    public InspectModel(SqliteUrlStore db, ShortLinkBuilder links)
     {
-        if (!env.IsDevelopment())
-        {
-            var configuredBaseUrl = configuration.GetValue<string>("BaseUrl");
-            BaseUrl = new Uri(configuredBaseUrl ?? throw new InvalidOperationException("BaseUrl not configured correctly."), UriKind.Absolute).ToString();
-        }
-
         Db = db;
+        _links = links;
     }
-
-    private string GetEffectiveBaseUrl() =>
-        BaseUrl ?? $"{Request.Scheme}://{Request.Host}{Request.PathBase}/";
-
-    private string BuildRedirectLink(string id) =>
-        new Uri(new Uri(GetEffectiveBaseUrl(), UriKind.Absolute), id).ToString();
 
     /// <summary>
     /// Handles delete requests for the current ID.
@@ -87,11 +70,10 @@ public class InspectModel : PageModel
 
         if (Id is null) return Page();
 
-        RedirectLink = BuildRedirectLink(Id);
-
         var redirect = await Db.GetRedirectAsync(Id);
         if (redirect is not null)
         {
+            RedirectLink = _links.Build(Request, redirect.Id);
             UrlRedirect = new UrlRedirect(Id, redirect.Target, string.Empty);
 
             var clickCount = await Db.GetClickCountAsync(Id);

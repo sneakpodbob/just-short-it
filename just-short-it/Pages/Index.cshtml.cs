@@ -33,7 +33,7 @@ public class IndexModel : PageModel
     /// </summary>
     /// <param name="id">Optional short ID from the route or query string.</param>
     /// <returns>
-    /// A redirect to the destination URL when found; otherwise the page with an error message when an ID is unknown.
+    /// A redirect when found, or a 404 page when the ID is unknown or expired.
     /// </returns>
     public async Task<IActionResult> OnGetAsync(string? id)
     {
@@ -60,6 +60,8 @@ public class IndexModel : PageModel
         }
 
         ErrorMessage = "Redirect ID not found, it may have been deleted or expired";
+        Response.StatusCode = StatusCodes.Status404NotFound;
+        Response.Headers.CacheControl = "no-store";
 
         return Page();
     }

@@ -1,3 +1,4 @@
+using JustShortIt.Model;
 using JustShortIt.Model.Database;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -50,6 +51,8 @@ public class SqliteUrlStore
 
     public sealed record ActiveRedirect(string Target, Guid ClickTrackingVersion);
 
+    public bool IsReservedId(string id) => _reservedIdProvider.ReservedIds.Contains(id);
+
     /// <summary>
     /// Determines whether the specified ID currently maps to an unexpired redirect.
     /// </summary>
@@ -79,7 +82,8 @@ public class SqliteUrlStore
     /// </remarks>
     public async Task<bool> CreateAsync(string id, string target, DateTime expirationUtc)
     {
-        if (_reservedIdProvider.ReservedIds.Contains(id))
+        if (!RedirectAlias.HasValidFormat(id) || RedirectAlias.IsDotSegment(id) || IsReservedId(id) ||
+            !HttpUrl.TryParse(target, out _))
         {
             return false;
         }
@@ -301,6 +305,7 @@ public class SqliteUrlStore
                 .ToHashSetAsync();
 
             unavailableIds.UnionWith(blockedIds);
+            unavailableIds.RemoveWhere(id => id.Any(character => !IdAlphabet.Contains(character)));
 
             foreach (var reservedId in _reservedIdProvider.ReservedIds)
             {

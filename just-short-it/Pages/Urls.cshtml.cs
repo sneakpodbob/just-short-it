@@ -1,54 +1,29 @@
+using JustShortIt.Model;
 using JustShortIt.Model.Dto;
 using JustShortIt.Service;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
-using System.Text.RegularExpressions;
 
 namespace JustShortIt.Pages;
 
 [Authorize]
 public class UrlsModel : PageModel
 {
-    private static readonly Regex RedirectIdRegex = new("^[A-Za-z0-9._-]{1,16}$", RegexOptions.Compiled);
-
     [BindProperty]
     public UrlRedirect? Model { get; set; }
     [BindProperty(Name = "message")]
     public string? Message { get; set; }
     public string? GeneratedLink { get; set; }
 
-    private string? BaseUrl { get; }
     private SqliteUrlStore Db { get; }
+    private readonly ShortLinkBuilder _links;
 
-    /// <summary>
-    /// Creates the page model and resolves the externally visible base URL used for generated links.
-    /// </summary>
-    /// <param name="configuration">Application configuration containing the production <c>BaseUrl</c> setting.</param>
-    /// <param name="env">Host environment used to determine whether dynamic host-based URLs are allowed.</param>
-    /// <param name="db">URL store used for ID generation and persistence.</param>
-    /// <exception cref="InvalidOperationException">
-    /// Thrown when running outside development and <c>BaseUrl</c> is missing or cannot be resolved as an absolute URI.
-    /// </exception>
-    public UrlsModel(IConfiguration configuration, IWebHostEnvironment env, SqliteUrlStore db)
+    public UrlsModel(SqliteUrlStore db, ShortLinkBuilder links)
     {
-        if (!env.IsDevelopment())
-        {
-            var configuredBaseUrl = configuration.GetValue<string>("BaseUrl");
-            BaseUrl = new Uri(configuredBaseUrl ?? throw new InvalidOperationException("BaseUrl not configured correctly."), UriKind.Absolute).ToString();
-        }
         Db = db;
+        _links = links;
     }
-
-    /// <summary>
-    /// Returns the base URL prefix used to build user-facing short links.
-    /// </summary>
-    /// <remarks>
-    /// In development this is inferred from the current request host and scheme.
-    /// In non-development environments it is pinned to configured <c>BaseUrl</c> to avoid host-header ambiguity.
-    /// </remarks>
-    private string GetEffectiveBaseUrl() =>
-        BaseUrl ?? $"{Request.Scheme}://{Request.Host}/";
 
     /// <summary>
     /// Ensures the bound form model exists with a candidate ID before rendering the page.
@@ -83,7 +58,7 @@ public class UrlsModel : PageModel
             return Page();
         }
 
-        if (!RedirectIdRegex.IsMatch(id))
+        if (!RedirectAlias.HasValidFormat(id))
         {
             ModelState.AddModelError("Inspect_Id", "ID format is invalid.");
             await EnsureFormModelInitializedAsync();
@@ -108,8 +83,7 @@ public class UrlsModel : PageModel
     /// containing the generated link.
     /// </returns>
     /// <remarks>
-    /// The method validates that the encoded ID can form a valid absolute URL against the effective base URL,
-    /// converts the posted expiration payload from <see cref="DateTime.ToBinary()"/> format, and stores expiration in UTC.
+    /// Converts the posted expiration payload from <see cref="DateTime.ToBinary()"/> format and stores it in UTC.
     /// </remarks>
     public async Task<IActionResult> OnPostAsync()
     {
@@ -117,15 +91,21 @@ public class UrlsModel : PageModel
 
         var id = Model.Id.Trim();
 
-        if (!RedirectIdRegex.IsMatch(id))
+        if (!RedirectAlias.HasValidFormat(id))
         {
-            Message = "ID format is invalid.";
+            ModelState.AddModelError("Model.Id", "ID format is invalid.");
             return Page();
         }
 
-        if (!Uri.TryCreate($"{GetEffectiveBaseUrl()}{id}", UriKind.Absolute, out var link))
+        if (RedirectAlias.IsDotSegment(id) || Db.IsReservedId(id))
         {
-            Message = "This ID cannot be used in a URL.";
+            ModelState.AddModelError("Model.Id", "This ID is reserved by the application.");
+            return Page();
+        }
+
+        if (!HttpUrl.TryParse(Model.Target, out _))
+        {
+            ModelState.AddModelError("Model.Target", "Enter an absolute HTTP or HTTPS URL.");
             return Page();
         }
 
@@ -160,11 +140,10 @@ public class UrlsModel : PageModel
         }
 
         ModelState.Clear();
-        var generateNewId = await Db.GenerateNewId();
-        ModelState.SetModelValue(nameof(UrlRedirect.Id), generateNewId, generateNewId);
+        Model = null;
 
         Message = "URL Generated!";
-        GeneratedLink = link.ToString();
+        GeneratedLink = _links.Build(Request, id);
         await EnsureFormModelInitializedAsync();
         return Page();
     }

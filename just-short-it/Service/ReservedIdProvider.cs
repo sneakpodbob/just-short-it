@@ -10,11 +10,13 @@ public interface IReservedIdProvider
 public sealed class ReservedIdProvider : IReservedIdProvider
 {
     private readonly IEnumerable<EndpointDataSource> _endpointDataSources;
+    private readonly IWebHostEnvironment _environment;
     private readonly Lazy<IReadOnlySet<string>> _reservedIds;
 
-    public ReservedIdProvider(IEnumerable<EndpointDataSource> endpointDataSources)
+    public ReservedIdProvider(IEnumerable<EndpointDataSource> endpointDataSources, IWebHostEnvironment environment)
     {
         _endpointDataSources = endpointDataSources;
+        _environment = environment;
         _reservedIds = new Lazy<IReadOnlySet<string>>(BuildReservedIds, LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
@@ -32,6 +34,14 @@ public sealed class ReservedIdProvider : IReservedIdProvider
             if (firstPart is RoutePatternLiteralPart literalPart && !string.IsNullOrWhiteSpace(literalPart.Content))
             {
                 reservedIds.Add(literalPart.Content);
+            }
+        }
+
+        foreach (var file in _environment.WebRootFileProvider.GetDirectoryContents(string.Empty))
+        {
+            if (!file.IsDirectory)
+            {
+                reservedIds.Add(file.Name);
             }
         }
 

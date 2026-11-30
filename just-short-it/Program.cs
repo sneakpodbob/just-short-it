@@ -53,12 +53,11 @@ try
         databasePath = Path.GetFullPath(databasePath, AppContext.BaseDirectory);
     }
 
-    string? baseUrl;
+    Uri? baseUrl = null;
     ConfiguredAccount? account;
 
     if (builder.Environment.IsDevelopment())
     {
-        baseUrl = null; // Derived dynamically from each request at runtime
         const string devPasswordSalt = "dev-fixed-salt-2026";
         const string devPasswordHash = "$2a$11$5fzMpRasFPOj0dLaBoI7OO2IbtqfYh507tDSlaiJnJHDbs8zo0SrW";
         account = new ConfiguredAccount("test", devPasswordHash, devPasswordSalt);
@@ -66,17 +65,15 @@ try
     }
     else
     {
-        baseUrl = builder.Configuration.GetValue<string>("BaseUrl");
-        account = builder.Configuration.GetSection("Account").Get<ConfiguredAccount>();
-    }
+        if (!HttpUrl.TryParse(builder.Configuration["BaseUrl"], out baseUrl) ||
+            baseUrl.Scheme != Uri.UriSchemeHttps ||
+            baseUrl.UserInfo.Length > 0 || baseUrl.Query.Length > 0 || baseUrl.Fragment.Length > 0)
+        {
+            Log.Fatal("Configure JSI_BaseUrl as an absolute HTTPS URL without credentials, a query, or a fragment.");
+            throw new ApplicationException("Invalid public base URL.");
+        }
 
-    // Check if everything is configured (right)
-    if (!builder.Environment.IsDevelopment() &&
-        (string.IsNullOrEmpty(baseUrl) || !Uri.IsWellFormedUriString(baseUrl, UriKind.Absolute)))
-    {
-        Log.Fatal("Startup validation failed: BaseUrl is missing or invalid in non-development environment.");
-        throw new ApplicationException(
-            "Base-URL is not set to a correct URL, please provide JSI_BaseUrl with a valid url.");
+        account = builder.Configuration.GetSection("Account").Get<ConfiguredAccount>();
     }
 
     if (account is null ||
@@ -104,6 +101,7 @@ try
     Directory.CreateDirectory(Path.GetDirectoryName(databasePath) ?? AppContext.BaseDirectory);
     builder.Services.AddDbContext<JustShortItDbContext>(options => options.UseSqlite($"Data Source={databasePath}"));
     builder.Services.AddSingleton<IReservedIdProvider, ReservedIdProvider>();
+    builder.Services.AddSingleton(new ShortLinkBuilder(baseUrl));
     builder.Services.AddScoped<SqliteUrlStore>();
     builder.Services.AddScoped<SqliteMaintenanceRepository>();
     builder.Services.AddSingleton<RedirectClickQueue>();

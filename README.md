@@ -87,7 +87,7 @@ Alle App-spezifischen Umgebungsvariablen verwenden das Präfix `JSI_`.
 
 | Konfigurationsschlüssel | Umgebungsvariable | Pflicht in Production | Standard | Beschreibung |
 | --- | --- | --- | --- | --- |
-| `BaseUrl` | `JSI_BaseUrl` | Ja | leer | Externe Basis-URL für generierte Short-Links (Production). |
+| `BaseUrl` | `JSI_BaseUrl` | Ja | leer | Externe HTTPS-Basis-URL für Short-Links. Ein optionaler Pfad wie `/s` bleibt erhalten. |
 | `Account:Username` | `JSI_Account__Username` | Ja | leer | Login-Benutzername. |
 | `Account:PasswordHash` | `JSI_Account__PasswordHash` | Ja | leer | BCrypt-Hash für Passwort + Salt. |
 | `Account:PasswordSalt` | `JSI_Account__PasswordSalt` | Ja | leer | Zusätzlicher Salt, der vor dem Hashing an das Passwort angehängt wird. |
@@ -105,7 +105,7 @@ Zusätzlich wichtig:
   - Standard-Testzugang (`test` / `test`) ist aktiv.
   - CORS erlaubt lokale Origins (`http://localhost:5128`, `https://localhost:7128`).
 - Production:
-  - Gültige absolute `BaseUrl` ist erforderlich, sonst Startfehler.
+  - `BaseUrl` muss eine absolute HTTPS-URL ohne Zugangsdaten, Query oder Fragment sein. Wenn ein Reverse Proxy die App unter einem Pfad bereitstellt, leite Anfragen ohne diesen Präfix an die App weiter.
   - Account-Credentials sind erforderlich, sonst Startfehler.
   - CORS emittiert keine Cross-Origin-Header.
 
@@ -138,6 +138,8 @@ dotnet run ./Tools/CreateHash.cs
 ### Redirect-Lebenszyklus und Wartung
 
 - Redirects können ablaufen (Ablaufzeitpunkt in UTC gespeichert).
+- Ziele müssen absolute HTTP- oder HTTPS-URLs sein. IDs dürfen weder `.` noch `..` sein und dürfen nicht mit Anwendungsrouten oder Dateien im Web-Stammverzeichnis kollidieren.
+- Fehlende und abgelaufene Kurzlinks zeigen eine Hinweisseite mit HTTP-Status 404.
 - Abgelaufene Redirects werden stündlich bereinigt.
 - Nach Ablauf oder manuellem Löschen bleibt die ID 21 Wochen lang für neue Kurzlinks und benutzerdefinierte IDs gesperrt.
 - Sobald die Sperrfrist endet, ist die ID wieder verfügbar. Die stündliche Bereinigung entfernt abgelaufene Sperren.
@@ -349,7 +351,7 @@ All app-specific environment variables use the `JSI_` prefix.
 
 | Configuration key | Environment variable | Required in Production | Default | Description |
 | --- | --- | --- | --- | --- |
-| `BaseUrl` | `JSI_BaseUrl` | Yes | empty | Public base URL used for generated short links (Production). |
+| `BaseUrl` | `JSI_BaseUrl` | Yes | empty | Public HTTPS base URL for short links. An optional path such as `/s` is preserved. |
 | `Account:Username` | `JSI_Account__Username` | Yes | empty | Login username. |
 | `Account:PasswordHash` | `JSI_Account__PasswordHash` | Yes | empty | BCrypt hash of password + salt. |
 | `Account:PasswordSalt` | `JSI_Account__PasswordSalt` | Yes | empty | Additional salt appended to password before hashing. |
@@ -367,7 +369,7 @@ Also important:
   - Built-in test credentials (`test` / `test`) are active.
   - CORS allows local origins (`http://localhost:5128`, `https://localhost:7128`).
 - Production:
-  - A valid absolute `BaseUrl` is required, otherwise startup fails.
+  - `BaseUrl` must be an absolute HTTPS URL without credentials, a query, or a fragment. If the reverse proxy mounts the app under a path prefix, strip that prefix when forwarding requests to the app.
   - Account credentials are required, otherwise startup fails.
   - CORS emits no cross-origin headers.
 
@@ -400,6 +402,8 @@ dotnet run ./Tools/CreateHash.cs
 ### Redirect Lifecycle and Maintenance
 
 - Redirects may expire (expiration is stored in UTC).
+- Destinations must be absolute HTTP or HTTPS URLs. IDs cannot be `.` or `..` or collide with app routes or files at the web root.
+- Missing and expired short links show a friendly page with HTTP status 404.
 - Expired redirects are cleaned hourly.
 - After expiry or manual deletion, the ID is reserved for 21 weeks. This applies to generated IDs and custom aliases.
 - The ID becomes reusable as soon as the cooldown ends. Hourly cleanup removes expired reservations.
