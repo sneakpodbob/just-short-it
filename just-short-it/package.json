@@ -7,6 +7,6 @@
     "bulma": "^1.0.4"
   },
   "devDependencies": {
-    "sass": "^1.99.0"
+    "sass": "^1.108.2"
   }
 }
