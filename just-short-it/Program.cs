@@ -11,7 +11,6 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Serilog;
 using Serilog.Events;
 using System.Security.Cryptography;
-using System.Threading.RateLimiting;
 using System.Text.Json;
 
 Log.Logger = new LoggerConfiguration()
@@ -165,38 +164,20 @@ try
     builder.Services.AddScoped<SqliteMaintenanceRepository>();
     builder.Services.AddSingleton<RedirectClickQueue>();
     builder.Services.AddHostedService<RedirectClickWriter>();
-    builder.Services.AddSingleton<LoginAttemptService>();
+    builder.Services.AddSingleton(TimeProvider.System);
+    builder.Services.AddSingleton<LoginRateLimiter>();
     builder.Services.AddScheduler();
     builder.Services.AddTransient<ExpiredRedirectCleanupInvocable>();
     builder.Services.AddTransient<SqliteMaintenanceInvocable>();
     Log.Information("Running with SQLite persistence at {DatabasePath}.", databasePath);
 
     // Add Authentication
-    builder.Services.AddSingleton(_ => new AuthenticationService(account));
+    var sessionVersion = builder.Configuration["Account:SessionVersion"] ?? string.Empty;
+    builder.Services.AddSingleton(_ => new AuthenticationService(account, sessionVersion));
     builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme).AddCookie(options =>
     {
-        options.ExpireTimeSpan = TimeSpan.FromHours(24);
-        options.SlidingExpiration = true;
-        options.AccessDeniedPath = "/Login";
-        options.LoginPath = "/Login";
-        options.LogoutPath = "/Logout";
+        AuthenticationService.ConfigureCookie(options);
         options.Cookie.SecurePolicy = securePolicy;
-    });
-
-    builder.Services.AddRateLimiter(options =>
-    {
-        options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-        options.AddPolicy("login", context =>
-            RateLimitPartition.GetSlidingWindowLimiter(
-                partitionKey: context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                factory: _ => new SlidingWindowRateLimiterOptions
-                {
-                    PermitLimit = 5,
-                    Window = TimeSpan.FromMinutes(1),
-                    SegmentsPerWindow = 6,
-                    QueueLimit = 0,
-                    AutoReplenishment = true
-                }));
     });
 
     builder.Services.AddHealthChecks()
@@ -297,7 +278,6 @@ try
     app.UseForwardedHeaders();
     app.UseStaticFiles();
     app.UseRouting();
-    app.UseRateLimiter();
     app.UseAuthentication();
     app.UseAuthorization();
     app.MapRazorPages();

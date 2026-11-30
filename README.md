@@ -91,6 +91,7 @@ Alle App-spezifischen Umgebungsvariablen verwenden das Präfix `JSI_`.
 | `Account:Username` | `JSI_Account__Username` | Ja | leer | Login-Benutzername. |
 | `Account:PasswordHash` | `JSI_Account__PasswordHash` | Ja | leer | BCrypt-Hash für Passwort + Salt. |
 | `Account:PasswordSalt` | `JSI_Account__PasswordSalt` | Ja | leer | Zusätzlicher Salt, der vor dem Hashing an das Passwort angehängt wird. |
+| `Account:SessionVersion` | `JSI_Account__SessionVersion` | Nein | leer | Ein neuer Wert macht beim nächsten Anwendungsstart alle bestehenden Sitzungen ungültig. |
 | `Sqlite:Path` | `JSI_Sqlite__Path` | Nein | `data/justshortit.db` | Pfad zur SQLite-Datei. |
 | `Sqlite:ExpiredIdReuseBlockSeconds` | `JSI_Sqlite__ExpiredIdReuseBlockSeconds` | Nein | `5184000` | Sperrfrist in Sekunden fuer IDs nach natuerlichem Ablauf eines Redirects (Standard: 60 Tage). |
 
@@ -111,16 +112,17 @@ Zusätzlich wichtig:
 
 ### Authentifizierung und Zugriff
 
-- Login über Cookie-Authentifizierung.
+- Die Login-Seite ist öffentlich. Pro Client-IP sind fünf Anmeldeversuche pro Minute möglich. Weitere Versuche erhalten HTTP 429 mit `Retry-After`. Hinter einem Proxy muss der App-Port privat bleiben und der Proxy muss vom Client gesendete `X-Forwarded-For`-Werte mit der ermittelten Client-IP überschreiben.
 - Passwortprüfung nutzt BCrypt über `passwort + salt` gegen den konfigurierten Hash.
 - Authentifizierte Seiten:
   - URL-Verwaltung (`/Urls`)
   - Redirect-Liste (`/Redirects`)
   - Redirect-Inspektion/Löschen (`/Inspect`)
 - Cookie-Verhalten:
-  - Lebensdauer: 24 Stunden
-  - Sliding Expiration: aktiv
+  - Das Cookie läuft 24 Stunden nach der Anmeldung ab.
   - In Production nur sichere Cookies (`SecurePolicy=Always`)
+  - Geänderte Zugangsdaten machen bestehende Sitzungen beim nächsten Anwendungsstart ungültig. Um alle Sitzungen bei gleichem Passwort zu beenden, setze `JSI_Account__SessionVersion` auf einen neuen Wert und starte die App mit der aktualisierten Konfiguration neu.
+  - Nach dem Update ist einmalig eine neue Anmeldung erforderlich.
 
 Hash für die Konfiguration erzeugen:
 
@@ -339,6 +341,7 @@ All app-specific environment variables use the `JSI_` prefix.
 | `Account:Username` | `JSI_Account__Username` | Yes | empty | Login username. |
 | `Account:PasswordHash` | `JSI_Account__PasswordHash` | Yes | empty | BCrypt hash of password + salt. |
 | `Account:PasswordSalt` | `JSI_Account__PasswordSalt` | Yes | empty | Additional salt appended to password before hashing. |
+| `Account:SessionVersion` | `JSI_Account__SessionVersion` | No | empty | A new value revokes all existing sessions when the app next starts. |
 | `Sqlite:Path` | `JSI_Sqlite__Path` | No | `data/justshortit.db` | Path to the SQLite database file. |
 | `Sqlite:ExpiredIdReuseBlockSeconds` | `JSI_Sqlite__ExpiredIdReuseBlockSeconds` | No | `5184000` | Cooldown in seconds before an expired redirect ID becomes reusable again (default: 60 days). |
 
@@ -359,16 +362,17 @@ Also important:
 
 ### Authentication and Access
 
-- Login uses cookie authentication.
+- The login page is public. Each client IP can submit five login attempts per minute. Further attempts receive HTTP 429 with `Retry-After`. Behind a proxy, keep the app port private and have the proxy overwrite any client-supplied `X-Forwarded-For` with the verified client address.
 - Password verification uses BCrypt against configured `password + salt`.
 - Authenticated pages:
   - URL management (`/Urls`)
   - Redirect list (`/Redirects`)
   - Redirect inspection/deletion (`/Inspect`)
 - Cookie behavior:
-  - Lifetime: 24 hours
-  - Sliding expiration: enabled
+  - The cookie expires 24 hours after sign-in.
   - Secure cookies in Production (`SecurePolicy=Always`)
+  - Changing credentials revokes existing sessions when the app next starts. To revoke all sessions while keeping the same password, set `JSI_Account__SessionVersion` to a new value and restart the app with the updated configuration.
+  - Existing sessions require one fresh sign-in after this update.
 
 Generate a hash for configuration:
 
