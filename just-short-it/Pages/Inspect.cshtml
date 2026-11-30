@@ -84,14 +84,19 @@ else
             <dd class="mb-2">@(details?.ValidFor ?? "-")</dd>
             <dt class="is-size-7 has-text-grey has-text-weight-semibold is-uppercase jsi-dt">Clicks</dt>
             <dd class="mb-2">@(details?.ClickCount ?? 0)</dd>
+            @if (details is { ArchivedClickCount: > 0 })
+            {
+                <dt class="is-size-7 has-text-grey has-text-weight-semibold is-uppercase jsi-dt">Summarized Clicks</dt>
+                <dd class="mb-2">@details.ArchivedClickCount</dd>
+            }
             <dt class="is-size-7 has-text-grey has-text-weight-semibold is-uppercase jsi-dt">Clicks/Day</dt>
             <dd class="mb-2">@((details?.ClicksPerDay ?? 0).ToString("0.00"))</dd>
         </dl>
 
-        <h3 class="title is-5 mt-5">Click History</h3>
+        <h3 class="title is-5 mt-5">Recent Click History</h3>
         @if (!Model.ClickEvents.Any())
         {
-            <p class="has-text-grey">No click events recorded yet.</p>
+            <p class="has-text-grey">@(details is { ClickCount: > 0 } ? "No detailed clicks available." : "No clicks recorded yet.")</p>
         }
         else
         {

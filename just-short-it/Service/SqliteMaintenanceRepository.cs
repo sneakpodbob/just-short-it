@@ -38,4 +38,28 @@ public class SqliteMaintenanceRepository
         await _dbContext.Database.ExecuteSqlRawAsync("VACUUM;");
         _logger.LogInformation("Completed SQLite VACUUM maintenance operation.");
     }
+
+    public async Task ArchiveClicksBeforeAsync(long cutoffUtc)
+    {
+        // Commit the count and the removal together so a retry cannot count the same click twice.
+        await using var transaction = await _dbContext.Database.BeginTransactionAsync();
+        await _dbContext.Database.ExecuteSqlAsync($"""
+            UPDATE redirects
+            SET archived_click_count = archived_click_count + archived.click_count
+            FROM (
+                SELECT redirect_id, COUNT(*) AS click_count
+                FROM redirect_click_events
+                WHERE clicked_at_utc < {cutoffUtc}
+                GROUP BY redirect_id
+            ) AS archived
+            WHERE redirects.id = archived.redirect_id;
+            """);
+
+        var archivedClicks = await _dbContext.RedirectClickEvents
+            .Where(click => click.ClickedAtUtc < cutoffUtc)
+            .ExecuteDeleteAsync();
+
+        await transaction.CommitAsync();
+        _logger.LogInformation("Summarized {ClickCount} old click events.", archivedClicks);
+    }
 }

@@ -43,7 +43,8 @@ public class SqliteUrlStoreClickTrackingTests
             Id = "abc",
             Target = "https://old.example",
             ExpiresAtUtc = oldExpiry,
-            CreatedAtUtc = oldCreatedAtUtc
+            CreatedAtUtc = oldCreatedAtUtc,
+            ArchivedClickCount = 4
         };
         fixture.DbContext.Redirects.Add(oldRedirect);
         fixture.DbContext.BlockedRedirectIds.Add(new BlockedRedirectId
@@ -74,12 +75,91 @@ public class SqliteUrlStoreClickTrackingTests
         await Assert.That(redirect.CreatedAtUtc).IsGreaterThanOrEqualTo(before);
         await Assert.That(redirect.ClickTrackingVersion).IsNotEqualTo(oldVersion);
         await Assert.That(redirect.Target).IsEqualTo("https://new.example");
+        await Assert.That(redirect.ArchivedClickCount).IsEqualTo(0);
         await Assert.That(await store.GetClickCountAsync("abc")).IsEqualTo(0);
 
         await CreateIndexPage(store, queue, "https://current-referrer.example").OnGetAsync("abc");
         await DrainQueueAsync(fixture, queue);
         var events = await store.GetClickEventsAsync("abc");
         await Assert.That(events.Single().Referrer).IsEqualTo("https://current-referrer.example");
+    }
+
+    [Test]
+    public async Task ClickRetention_SummarizesOldClicksOnceAndKeepsRecentDetails()
+    {
+        await using var fixture = await SqliteFixture.CreateAsync();
+        var db = fixture.DbContext;
+        var now = new DateTimeOffset(2024, 2, 29, 12, 0, 0, TimeSpan.Zero);
+        var cutoff = new DateTimeOffset(2023, 2, 28, 12, 0, 0, TimeSpan.Zero).ToUnixTimeSeconds();
+        var activeUntil = DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds();
+        db.Redirects.AddRange(
+            new StoredUrlRedirect
+            {
+                Id = "mixed", Target = "https://example.test/mixed", CreatedAtUtc = cutoff - 3600,
+                ExpiresAtUtc = activeUntil, ArchivedClickCount = 3
+            },
+            new StoredUrlRedirect
+            {
+                Id = "archive", Target = "https://example.test/archive", CreatedAtUtc = cutoff - 3600,
+                ExpiresAtUtc = activeUntil
+            });
+        await db.SaveChangesAsync();
+
+        db.RedirectClickEvents.AddRange(
+            new RedirectClickEvent { RedirectId = "mixed", ClickedAtUtc = cutoff - 100, Referrer = "https://old.example/path" },
+            new RedirectClickEvent { RedirectId = "mixed", ClickedAtUtc = cutoff - 1, Referrer = null },
+            new RedirectClickEvent { RedirectId = "mixed", ClickedAtUtc = cutoff, Referrer = "https://retained.example/path?q=1" },
+            new RedirectClickEvent { RedirectId = "mixed", ClickedAtUtc = cutoff + 1, Referrer = null },
+            new RedirectClickEvent { RedirectId = "archive", ClickedAtUtc = cutoff - 1, Referrer = null });
+        await db.SaveChangesAsync();
+
+        var store = CreateStore(db);
+        var repository = new SqliteMaintenanceRepository(db, NullLogger<SqliteMaintenanceRepository>.Instance);
+        var retention = new ClickRetentionInvocable(repository, new FixedClock(now));
+
+        await db.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER reject_click_removal BEFORE DELETE ON redirect_click_events
+            BEGIN
+                SELECT RAISE(ABORT, 'Test database refuses the delete');
+            END;
+            """);
+        SqliteException? failure = null;
+        try
+        {
+            await retention.Invoke();
+        }
+        catch (SqliteException ex)
+        {
+            failure = ex;
+        }
+
+        await Assert.That(failure).IsNotNull();
+        await Assert.That((await store.GetRedirectAsync("mixed"))!.ArchivedClickCount).IsEqualTo(3);
+        await Assert.That(await db.RedirectClickEvents.CountAsync()).IsEqualTo(5);
+        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER reject_click_removal;");
+
+        await retention.Invoke();
+        await retention.Invoke();
+
+        var mixed = await store.GetRedirectAsync("mixed");
+        await Assert.That(mixed!.ArchivedClickCount).IsEqualTo(5);
+        await Assert.That(await store.GetClickCountAsync("mixed")).IsEqualTo(7);
+        var recent = await store.GetClickEventsAsync("mixed");
+        await Assert.That(recent.Count).IsEqualTo(2);
+        await Assert.That(recent[0].ClickedAtUtc).IsEqualTo(cutoff + 1);
+        await Assert.That(recent[1].ClickedAtUtc).IsEqualTo(cutoff);
+        await Assert.That(recent[1].Referrer).IsEqualTo("https://retained.example/path?q=1");
+
+        await Assert.That(await store.GetClickCountAsync("archive")).IsEqualTo(1);
+        await Assert.That((await store.GetClickEventsAsync("archive")).Count).IsEqualTo(0);
+        var counts = await store.GetClickCountsForActiveRedirectsAsync();
+        await Assert.That(counts["mixed"]).IsEqualTo(7);
+        await Assert.That(counts["archive"]).IsEqualTo(1);
+    }
+
+    private sealed class FixedClock(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
     }
 
     [Test]

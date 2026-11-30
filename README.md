@@ -146,6 +146,7 @@ dotnet run ./Tools/CreateHash.cs
 - Beim Update werden Sperrfristen für vorhandene Redirects anhand ihres Ablaufdatums aktualisiert. Ältere Sperren ohne zugehörigen Redirect behalten ihr gespeichertes Enddatum.
 - SQLite-Wartung (`VACUUM`) läuft wöchentlich.
 - Klicks auf aktive Kurzlinks werden mit ID, UTC-Zeitstempel und optionalem Referrer in SQLite gespeichert. Ein Hintergrunddienst schreibt sie stapelweise aus einer begrenzten Warteschlange im Arbeitsspeicher. Ist sie voll, warten Anfragen auf einen freien Platz, solange die Verbindung besteht. Beim regulären Beenden versucht der Dienst, alle ausstehenden Klicks zu speichern. Bei einem Absturz oder erzwungenen Stopp können ausstehende Klicks verloren gehen.
+- Beim Start und einmal täglich werden Klicks, die älter als zwölf Kalendermonate sind, je Link gezählt und ihre Detailzeilen gelöscht. Die Gesamtzahl enthält auch diese älteren Klicks. Bereits erstellte Datenbanksicherungen haben eine eigene Aufbewahrungsfrist.
 
 ### Sass
 
@@ -410,6 +411,7 @@ dotnet run ./Tools/CreateHash.cs
 - On upgrade, cooldowns for existing redirects are recalculated from their expiry dates. Older reservations whose redirects are already gone keep their stored deadlines.
 - SQLite maintenance (`VACUUM`) runs weekly.
 - Clicks on active short links are stored in SQLite with the link ID, UTC timestamp, and optional referrer. A background service writes them in batches from a bounded in-memory queue. If it fills, requests wait for space while the client is connected. On graceful shutdown the service tries to save the remaining clicks. A crash or forced stop can lose pending clicks.
+- On startup and once a day, the app folds clicks older than 12 calendar months into a count per link and deletes their detail rows. These clicks remain in the all-time totals. Existing database backups have their own retention policy.
 
 ### Sass
 

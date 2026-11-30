@@ -112,6 +112,7 @@ try
     builder.Services.AddScheduler();
     builder.Services.AddTransient<ExpiredRedirectCleanupInvocable>();
     builder.Services.AddTransient<SqliteMaintenanceInvocable>();
+    builder.Services.AddTransient<ClickRetentionInvocable>();
 
     // Add Authentication
     var sessionVersion = builder.Configuration["Account:SessionVersion"] ?? string.Empty;
@@ -149,18 +150,22 @@ try
         Log.Information("HTTP server is listening on: {Addresses}", addresses);
     });
 
-    app.Services.UseScheduler(scheduler =>
-    {
-        scheduler.Schedule<ExpiredRedirectCleanupInvocable>().Hourly();
-        scheduler.Schedule<SqliteMaintenanceInvocable>().Weekly();
-        Log.Information("Scheduled maintenance jobs configured: expired cleanup hourly, SQLite vacuum weekly.");
-    });
-
     using (var scope = app.Services.CreateScope())
     {
         var dbContext = scope.ServiceProvider.GetRequiredService<JustShortItDbContext>();
         await DatabaseInitializer.InitializeAsync(dbContext);
     }
+
+    app.Services.UseScheduler(scheduler =>
+    {
+        scheduler.Schedule<ExpiredRedirectCleanupInvocable>().Hourly();
+        scheduler.Schedule<SqliteMaintenanceInvocable>().Weekly();
+        scheduler.Schedule<ClickRetentionInvocable>()
+            .DailyAt(0, 15)
+            .RunOnceAtStart()
+            .PreventOverlapping(nameof(ClickRetentionInvocable));
+        Log.Information("Scheduled hourly redirect cleanup, daily click retention and weekly SQLite vacuum.");
+    });
 
     // Configure Cookies (used in Authentication)
     app.UseCookiePolicy(new CookiePolicyOptions

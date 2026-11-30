@@ -59,6 +59,9 @@ namespace JustShortIt.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ClickedAtUtc")
+                        .HasDatabaseName("IX_redirect_click_events_clicked_at_utc");
+
                     b.HasIndex("RedirectId", "ClickedAtUtc")
                         .IsDescending(false, true)
                         .HasDatabaseName("IX_redirect_click_events_redirect_id_clicked_at_utc");
@@ -72,6 +75,12 @@ namespace JustShortIt.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("TEXT")
                         .HasColumnName("id");
+
+                    b.Property<long>("ArchivedClickCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("archived_click_count")
+                        .HasDefaultValue(0L);
 
                     b.Property<Guid>("ClickTrackingVersion")
                         .ValueGeneratedOnAdd()

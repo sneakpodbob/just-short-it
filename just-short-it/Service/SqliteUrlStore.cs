@@ -110,6 +110,7 @@ public class SqliteUrlStore
             existingRedirect.Target = target;
             existingRedirect.ExpiresAtUtc = expiration;
             existingRedirect.CreatedAtUtc = now;
+            existingRedirect.ArchivedClickCount = 0;
             existingRedirect.ClickTrackingVersion = Guid.NewGuid();
         }
         else
@@ -205,14 +206,16 @@ public class SqliteUrlStore
     }
 
     /// <summary>
-    /// Returns the total number of click events stored for a redirect.
+    /// Returns the all-time click count, including summarized older clicks.
     /// </summary>
     /// <param name="redirectId">Redirect ID to count events for.</param>
     public Task<long> GetClickCountAsync(string redirectId)
     {
-        return _dbContext.RedirectClickEvents
+        return _dbContext.Redirects
             .AsNoTracking()
-            .LongCountAsync(x => x.RedirectId == redirectId);
+            .Where(redirect => redirect.Id == redirectId)
+            .Select(redirect => redirect.ArchivedClickCount + redirect.ClickEvents.LongCount())
+            .SingleOrDefaultAsync();
     }
 
     /// <summary>
@@ -237,12 +240,12 @@ public class SqliteUrlStore
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
-        return await _dbContext.RedirectClickEvents
+        return await _dbContext.Redirects
             .AsNoTracking()
-            .Where(click => _dbContext.Redirects.Any(redirect => redirect.Id == click.RedirectId && redirect.ExpiresAtUtc > now))
-            .GroupBy(x => x.RedirectId)
-            .Select(x => new { RedirectId = x.Key, Count = x.LongCount() })
-            .ToDictionaryAsync(x => x.RedirectId, x => x.Count);
+            .Where(redirect => redirect.ExpiresAtUtc > now)
+            .Select(redirect => new { redirect.Id, Count = redirect.ArchivedClickCount + redirect.ClickEvents.LongCount() })
+            .Where(total => total.Count > 0)
+            .ToDictionaryAsync(total => total.Id, total => total.Count);
     }
 
     /// <summary>

@@ -90,6 +90,7 @@ public class InspectModel : PageModel
                 expiresAtUtc.UtcDateTime,
                 validFor,
                 clickCount,
+                redirect.ArchivedClickCount,
                 clicksPerDay);
 
             ClickEvents = clickEvents
@@ -119,6 +120,7 @@ public class InspectModel : PageModel
         DateTime ExpiresAtUtc,
         string ValidFor,
         long ClickCount,
+        long ArchivedClickCount,
         double ClicksPerDay);
 
     public record ClickEventItem(DateTime ClickedAtUtc, string? Referrer);

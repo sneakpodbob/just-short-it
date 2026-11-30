@@ -52,6 +52,10 @@ public class JustShortItDbContext : DbContext
                 .HasColumnName("click_tracking_version")
                 .HasDefaultValue(Guid.Empty);
 
+            entity.Property(x => x.ArchivedClickCount)
+                .HasColumnName("archived_click_count")
+                .HasDefaultValue(0L);
+
             entity.HasMany(x => x.ClickEvents)
                 .WithOne(x => x.Redirect)
                 .HasForeignKey(x => x.RedirectId)
@@ -97,6 +101,9 @@ public class JustShortItDbContext : DbContext
             entity.HasIndex(x => new { x.RedirectId, x.ClickedAtUtc })
                 .HasDatabaseName("IX_redirect_click_events_redirect_id_clicked_at_utc")
                 .IsDescending(false, true);
+
+            entity.HasIndex(x => x.ClickedAtUtc)
+                .HasDatabaseName("IX_redirect_click_events_clicked_at_utc");
         });
     }
 }
