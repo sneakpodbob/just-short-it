@@ -74,8 +74,8 @@ public class SqliteUrlStore
     /// <param name="target">Destination URL for the redirect.</param>
     /// <param name="expirationUtc">Expiration timestamp expected to be in UTC.</param>
     /// <returns>
-    /// <see langword="true"/> when the mapping is written; <see langword="false"/> when the ID is already held by
-    /// another active redirect or a concurrent write wins the race.
+    /// <see langword="true"/> when the mapping is written; <see langword="false"/> when the ID or target is invalid,
+    /// or the ID is in use or reserved.
     /// </returns>
     /// <remarks>
     /// Reusing an expired ID starts a new redirect and clears its previous click history.
@@ -125,18 +125,10 @@ public class SqliteUrlStore
 
         SetBlockExpiration(id, existingBlock, expiration + IdReuseCooldownSeconds);
 
-        try
-        {
-            await _dbContext.SaveChangesAsync();
-            await transaction.CommitAsync();
-            _logger.LogInformation("Saved redirect.");
-            return true;
-        }
-        catch (DbUpdateException)
-        {
-            _logger.LogWarning("Could not save redirect.");
-            return false;
-        }
+        await _dbContext.SaveChangesAsync();
+        await transaction.CommitAsync();
+        _logger.LogInformation("Saved redirect.");
+        return true;
     }
 
     /// <summary>

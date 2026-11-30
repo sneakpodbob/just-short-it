@@ -264,11 +264,8 @@ public class SqliteUrlStoreIdGenerationTests
         var links = new ShortLinkBuilder(new Uri("https://short.example"));
         const string target = "https://example.test/path?signature=A%2Fb%3D#section";
         const string expected = "https://short.example/a.b";
-        var create = new UrlsModel(store, links)
-        {
-            PageContext = new PageContext { HttpContext = new DefaultHttpContext() },
-            Model = new UrlRedirect("a.b", target, DateTime.UtcNow.AddDays(1).ToBinary().ToString())
-        };
+        var submittedAt = DateTimeOffset.UtcNow.AddHours(3);
+        var create = CreateForm(store, links, new UrlRedirect("a.b", target, RedirectLifetime.OneDay), new FixedClock(submittedAt));
         create.ModelState.SetModelValue("Model.Id", "a.b", "a.b");
         create.ModelState.SetModelValue("Model.Target", target, target);
         create.ModelState.MarkFieldValid("Model.Id");
@@ -280,7 +277,9 @@ public class SqliteUrlStoreIdGenerationTests
         await Assert.That(create.ModelState.Count).IsEqualTo(0);
         await Assert.That(create.Model!.Id.Length).IsEqualTo(1);
         await Assert.That(create.Model.Target).IsEmpty();
-        await Assert.That(create.Model.ExpirationDate).IsEmpty();
+        await Assert.That(create.Model.Lifetime).IsNull();
+        var stored = await store.GetRedirectAsync("a.b");
+        await Assert.That(stored!.ExpiresAtUtc).IsEqualTo(submittedAt.AddDays(1).ToUnixTimeSeconds());
 
         var inspect = new InspectModel(store, links)
         {
@@ -296,6 +295,50 @@ public class SqliteUrlStoreIdGenerationTests
         };
         await list.OnGetAsync();
         await Assert.That(list.Redirects.Single().RedirectLink).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task LinkCreation_PreservesLifetimeAndDistinguishesDatabaseFailureFromAnIdConflict()
+    {
+        await using var dbContext = CreateDbContext();
+        var store = CreateStore(dbContext);
+        var links = new ShortLinkBuilder(new Uri("https://short.example"));
+        const string target = "https://example.test";
+        await Assert.That(await store.CreateAsync("taken", target, DateTime.UtcNow.AddHours(1))).IsTrue();
+
+        var taken = CreateForm(store, links, new UrlRedirect("taken", target, RedirectLifetime.OneWeek));
+        taken.ModelState.SetModelValue("Model.Lifetime", "2", "2");
+        taken.ModelState.MarkFieldValid("Model.Lifetime");
+        await taken.OnPostAsync();
+        await Assert.That(taken.ModelState["Model.Id"]!.Errors.Single().ErrorMessage).IsEqualTo("This ID is already taken.");
+        await Assert.That(taken.ModelState["Model.Lifetime"]!.AttemptedValue).IsEqualTo("2");
+        await Assert.That(taken.Model!.Lifetime).IsEqualTo(RedirectLifetime.OneWeek);
+
+        await dbContext.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER reject_link_save BEFORE INSERT ON redirects
+            BEGIN
+                SELECT RAISE(ABORT, 'Test database refuses the write');
+            END;
+            """);
+
+        var failed = CreateForm(store, links, new UrlRedirect("free", target, RedirectLifetime.OneWeek));
+        await failed.OnPostAsync();
+        await Assert.That(failed.ModelState[string.Empty]!.Errors.Single().ErrorMessage).IsEqualTo("Could not save this link. Try again.");
+        await Assert.That(failed.Model!.Lifetime).IsEqualTo(RedirectLifetime.OneWeek);
+        await Assert.That(await dbContext.Redirects.AnyAsync(x => x.Id == "free")).IsFalse();
+        await Assert.That(await dbContext.BlockedRedirectIds.AnyAsync(x => x.Id == "free")).IsFalse();
+    }
+
+    private static UrlsModel CreateForm(SqliteUrlStore store, ShortLinkBuilder links, UrlRedirect model, TimeProvider? clock = null) =>
+        new(store, links, clock ?? TimeProvider.System, NullLogger<UrlsModel>.Instance)
+        {
+            PageContext = new PageContext { HttpContext = new DefaultHttpContext() },
+            Model = model
+        };
+
+    private sealed class FixedClock(DateTimeOffset utcNow) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => utcNow;
     }
 
     [Test]

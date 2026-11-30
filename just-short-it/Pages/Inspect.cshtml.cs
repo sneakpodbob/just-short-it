@@ -74,7 +74,7 @@ public class InspectModel : PageModel
         if (redirect is not null)
         {
             RedirectLink = _links.Build(Request, redirect.Id);
-            UrlRedirect = new UrlRedirect(Id, redirect.Target, string.Empty);
+            UrlRedirect = new UrlRedirect(Id, redirect.Target, null);
 
             var clickCount = await Db.GetClickCountAsync(Id);
             var clickEvents = await Db.GetClickEventsAsync(Id, InspectClickHistoryRows);

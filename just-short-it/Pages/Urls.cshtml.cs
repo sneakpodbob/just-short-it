@@ -4,6 +4,8 @@ using JustShortIt.Service;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 
 namespace JustShortIt.Pages;
 
@@ -18,11 +20,15 @@ public class UrlsModel : PageModel
 
     private SqliteUrlStore Db { get; }
     private readonly ShortLinkBuilder _links;
+    private readonly TimeProvider _clock;
+    private readonly ILogger<UrlsModel> _logger;
 
-    public UrlsModel(SqliteUrlStore db, ShortLinkBuilder links)
+    public UrlsModel(SqliteUrlStore db, ShortLinkBuilder links, TimeProvider clock, ILogger<UrlsModel> logger)
     {
         Db = db;
         _links = links;
+        _clock = clock;
+        _logger = logger;
     }
 
     /// <summary>
@@ -39,7 +45,7 @@ public class UrlsModel : PageModel
             return;
         }
 
-        Model = new UrlRedirect(await Db.GenerateNewId(), string.Empty, string.Empty);
+        Model = new UrlRedirect(await Db.GenerateNewId(), string.Empty, null);
     }
 
     /// <summary>
@@ -82,9 +88,6 @@ public class UrlsModel : PageModel
     /// The page with an error message when validation or persistence fails; otherwise the page with a success message
     /// containing the generated link.
     /// </returns>
-    /// <remarks>
-    /// Converts the posted expiration payload from <see cref="DateTime.ToBinary()"/> format and stores it in UTC.
-    /// </remarks>
     public async Task<IActionResult> OnPostAsync()
     {
         if (!ModelState.IsValid || Model is null) return Page();
@@ -109,33 +112,34 @@ public class UrlsModel : PageModel
             return Page();
         }
 
-        if (!long.TryParse(Model.ExpirationDate, out var expirationDateBinary))
+        var now = _clock.GetUtcNow().UtcDateTime;
+        DateTime? expiresAt = Model.Lifetime switch
         {
-            Message = "Expiration date is not valid.";
+            RedirectLifetime.OneDay => now.AddDays(1),
+            RedirectLifetime.OneWeek => now.AddDays(7),
+            RedirectLifetime.FourWeeks => now.AddDays(28),
+            RedirectLifetime.OneYear => now.AddYears(1),
+            RedirectLifetime.Never => now.AddYears(1000),
+            _ => null
+        };
+        if (expiresAt is null)
+        {
+            ModelState.AddModelError("Model.Lifetime", "Select an expiration.");
             return Page();
         }
 
-        DateTime expirationDateUtc;
         try
         {
-            expirationDateUtc = DateTime.FromBinary(expirationDateBinary).ToUniversalTime();
+            if (!await Db.CreateAsync(id, Model.Target, expiresAt.Value))
+            {
+                ModelState.AddModelError("Model.Id", "This ID is already taken.");
+                return Page();
+            }
         }
-        catch (ArgumentException)
+        catch (Exception ex) when (ex is SqliteException or DbUpdateException)
         {
-            Message = "Expiration date is not valid.";
-            return Page();
-        }
-
-        var nowUtc = DateTime.UtcNow;
-        if (expirationDateUtc <= nowUtc.AddMinutes(1) || expirationDateUtc > nowUtc.AddYears(1001))
-        {
-            Message = "Expiration date is outside the accepted range.";
-            return Page();
-        }
-
-        if (!await Db.CreateAsync(id, Model.Target, expirationDateUtc))
-        {
-            Message = "This ID is already taken.";
+            _logger.LogWarning("Could not save redirect ({ExceptionType}).", ex.GetType().Name);
+            ModelState.AddModelError(string.Empty, "Could not save this link. Try again.");
             return Page();
         }
 

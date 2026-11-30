@@ -137,7 +137,7 @@ dotnet run ./Tools/CreateHash.cs
 
 ### Redirect-Lebenszyklus und Wartung
 
-- Redirects können ablaufen (Ablaufzeitpunkt in UTC gespeichert).
+- Redirects können ablaufen. Die gewählte Laufzeit beginnt beim Erstellen, der Ablaufzeitpunkt wird in UTC gespeichert.
 - Ziele müssen absolute HTTP- oder HTTPS-URLs sein. IDs dürfen weder `.` noch `..` sein und dürfen nicht mit Anwendungsrouten oder Dateien im Web-Stammverzeichnis kollidieren.
 - Fehlende und abgelaufene Kurzlinks zeigen eine Hinweisseite mit HTTP-Status 404.
 - Abgelaufene Redirects werden stündlich bereinigt.
@@ -401,7 +401,7 @@ dotnet run ./Tools/CreateHash.cs
 
 ### Redirect Lifecycle and Maintenance
 
-- Redirects may expire (expiration is stored in UTC).
+- Redirects may expire. The selected lifetime starts when the link is created, and the expiration is stored in UTC.
 - Destinations must be absolute HTTP or HTTPS URLs. IDs cannot be `.` or `..` or collide with app routes or files at the web root.
 - Missing and expired short links show a friendly page with HTTP status 404.
 - Expired redirects are cleaned hourly.
