@@ -48,6 +48,10 @@ public class JustShortItDbContext : DbContext
                 .HasDefaultValueSql("unixepoch('now')")
                 .IsRequired();
 
+            entity.Property(x => x.ClickTrackingVersion)
+                .HasColumnName("click_tracking_version")
+                .HasDefaultValue(Guid.Empty);
+
             entity.HasMany(x => x.ClickEvents)
                 .WithOne(x => x.Redirect)
                 .HasForeignKey(x => x.RedirectId)

@@ -142,6 +142,7 @@ dotnet run ./Tools/CreateHash.cs
 - Nach Ablauf dieser Sperrfrist kann die ID wiederverwendet werden.
 - Manuelles Löschen entfernt Redirect und Sperre sofort, die ID ist dann direkt wieder frei.
 - SQLite-Wartung (`VACUUM`) läuft wöchentlich.
+- Klicks auf aktive Kurzlinks werden mit ID, UTC-Zeitstempel und optionalem Referrer in SQLite gespeichert. Ein Hintergrunddienst schreibt sie stapelweise aus einer begrenzten Warteschlange im Arbeitsspeicher. Ist sie voll, warten Anfragen auf einen freien Platz, solange die Verbindung besteht. Beim regulären Beenden versucht der Dienst, alle ausstehenden Klicks zu speichern. Bei einem Absturz oder erzwungenen Stopp können ausstehende Klicks verloren gehen.
 
 ### Sass
 
@@ -389,6 +390,7 @@ dotnet run ./Tools/CreateHash.cs
 - Once that cooldown expires, the ID becomes reusable again.
 - Manual deletion removes both the redirect and any cooldown block immediately.
 - SQLite maintenance (`VACUUM`) runs weekly.
+- Clicks on active short links are stored in SQLite with the link ID, UTC timestamp, and optional referrer. A background service writes them in batches from a bounded in-memory queue. If it fills, requests wait for space while the client is connected. On graceful shutdown the service tries to save the remaining clicks. A crash or forced stop can lose pending clicks.
 
 ### Sass
 

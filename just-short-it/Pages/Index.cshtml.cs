@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using System.Threading.Channels;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using JustShortIt.Service;
 
@@ -7,6 +8,7 @@ namespace JustShortIt.Pages;
 public class IndexModel : PageModel
 {
     private SqliteUrlStore Db { get; set; }
+    private readonly RedirectClickQueue _clickQueue;
     private readonly ILogger<IndexModel> _logger;
 
     // Bound property
@@ -17,10 +19,12 @@ public class IndexModel : PageModel
     /// Creates the landing page model that resolves incoming short IDs.
     /// </summary>
     /// <param name="db">Redirect store used to resolve short IDs to target URLs.</param>
+    /// <param name="clickQueue">Queue for recording clicks in the background.</param>
     /// <param name="logger">Logger used to record redirect hits and misses.</param>
-    public IndexModel(SqliteUrlStore db, ILogger<IndexModel> logger)
+    public IndexModel(SqliteUrlStore db, RedirectClickQueue clickQueue, ILogger<IndexModel> logger)
     {
         Db = db;
+        _clickQueue = clickQueue;
         _logger = logger;
     }
 
@@ -37,7 +41,7 @@ public class IndexModel : PageModel
 
         if (Id is null) return Page();
 
-        var data = await Db.GetTargetAsync(Id);
+        var data = await Db.GetActiveRedirectAsync(Id);
         if (data is not null)
         {
             var clickedAtUtc = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -45,15 +49,15 @@ public class IndexModel : PageModel
 
             try
             {
-                await Db.LogRedirectClickAsync(Id, referrer, clickedAtUtc);
+                await _clickQueue.EnqueueAsync(Id, data.ClickTrackingVersion, referrer, clickedAtUtc, HttpContext.RequestAborted);
             }
-            catch (Exception ex)
+            catch (ChannelClosedException)
             {
-                _logger.LogWarning(ex, "Failed to log click event for redirect ID {RedirectId}; redirecting anyway.", Id);
+                _logger.LogWarning("Click queue is closed during shutdown. Redirecting without recording a click.");
             }
 
             _logger.LogInformation("Redirect hit for ID {RedirectId}.", Id);
-            return Redirect(data);
+            return Redirect(data.Target);
         }
 
         _logger.LogWarning("Redirect miss for ID {RedirectId}.", Id);

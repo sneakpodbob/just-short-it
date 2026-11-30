@@ -24,5 +24,7 @@ public class StoredUrlRedirect
     [Required]
     public required long CreatedAtUtc { get; init; }
 
+    public Guid ClickTrackingVersion { get; set; } = Guid.NewGuid();
+
     public ICollection<RedirectClickEvent> ClickEvents { get; init; } = [];
 }

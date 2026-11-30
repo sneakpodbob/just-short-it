@@ -73,6 +73,12 @@ namespace JustShortIt.Migrations
                         .HasColumnType("TEXT")
                         .HasColumnName("id");
 
+                    b.Property<Guid>("ClickTrackingVersion")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("click_tracking_version")
+                        .HasDefaultValue(Guid.Empty);
+
                     b.Property<long>("CreatedAtUtc")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER")

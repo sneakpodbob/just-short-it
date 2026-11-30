@@ -163,6 +163,8 @@ try
     builder.Services.AddSingleton<IReservedIdProvider, ReservedIdProvider>();
     builder.Services.AddScoped<SqliteUrlStore>();
     builder.Services.AddScoped<SqliteMaintenanceRepository>();
+    builder.Services.AddSingleton<RedirectClickQueue>();
+    builder.Services.AddHostedService<RedirectClickWriter>();
     builder.Services.AddSingleton<LoginAttemptService>();
     builder.Services.AddScheduler();
     builder.Services.AddTransient<ExpiredRedirectCleanupInvocable>();

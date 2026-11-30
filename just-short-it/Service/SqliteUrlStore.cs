@@ -1,5 +1,6 @@
 using JustShortIt.Model;
 using JustShortIt.Model.Database;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 
 namespace JustShortIt.Service;
@@ -34,22 +35,24 @@ public class SqliteUrlStore
     }
 
     /// <summary>
-    /// Resolves an active redirect target for the specified ID.
+    /// Resolves an active redirect and the version used to associate queued clicks with it.
     /// </summary>
     /// <param name="id">Short ID to resolve.</param>
     /// <returns>
-    /// The target URL when the ID exists and has not expired; otherwise <see langword="null"/>.
+    /// The target and version when the ID exists and has not expired; otherwise <see langword="null"/>.
     /// </returns>
-    public async Task<string?> GetTargetAsync(string id)
+    public async Task<ActiveRedirect?> GetActiveRedirectAsync(string id)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
         return await _dbContext.Redirects
             .AsNoTracking()
             .Where(x => x.Id == id && x.ExpiresAtUtc > now)
-            .Select(x => x.Target)
+            .Select(x => new ActiveRedirect(x.Target, x.ClickTrackingVersion))
             .SingleOrDefaultAsync();
     }
+
+    public sealed record ActiveRedirect(string Target, Guid ClickTrackingVersion);
 
     /// <summary>
     /// Determines whether the specified ID currently maps to an unexpired redirect.
@@ -107,6 +110,7 @@ public class SqliteUrlStore
         {
             existingRedirect.Target = target;
             existingRedirect.ExpiresAtUtc = expiration;
+            existingRedirect.ClickTrackingVersion = Guid.NewGuid();
         }
         else
         {
@@ -193,21 +197,34 @@ public class SqliteUrlStore
     }
 
     /// <summary>
-    /// Persists a click event for an existing redirect ID.
+    /// Saves queued clicks whose redirect has not been deleted or replaced.
     /// </summary>
-    /// <param name="redirectId">Resolved redirect ID.</param>
-    /// <param name="referrer">Optional referrer URL from request headers.</param>
-    /// <param name="clickedAtUtc">UTC click timestamp represented as unix seconds.</param>
-    public async Task LogRedirectClickAsync(string redirectId, string? referrer, long clickedAtUtc)
+    internal async Task SaveRedirectClicksAsync(IReadOnlyList<QueuedRedirectClick> clicks, CancellationToken cancellationToken)
     {
-        _dbContext.RedirectClickEvents.Add(new RedirectClickEvent
-        {
-            RedirectId = redirectId,
-            ClickedAtUtc = clickedAtUtc,
-            Referrer = referrer
-        });
+        var connection = (SqliteConnection)_dbContext.Database.GetDbConnection();
+        connection.DefaultTimeout = 2;
+        _dbContext.Database.SetCommandTimeout(connection.DefaultTimeout);
 
-        await _dbContext.SaveChangesAsync();
+        var redirectIds = clicks.Select(click => click.RedirectId).Distinct().ToArray();
+
+        // Keep delete and reuse from racing the version check and insert.
+        await using var transaction = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+        var versions = await _dbContext.Redirects.AsNoTracking()
+            .Where(redirect => redirectIds.Contains(redirect.Id))
+            .ToDictionaryAsync(redirect => redirect.Id, redirect => redirect.ClickTrackingVersion, cancellationToken);
+
+        var events = clicks
+            .Where(click => versions.TryGetValue(click.RedirectId, out var version) && version == click.RedirectVersion)
+            .Select(click => new RedirectClickEvent
+            {
+                RedirectId = click.RedirectId,
+                ClickedAtUtc = click.ClickedAtUtc,
+                Referrer = click.Referrer
+            });
+
+        _dbContext.RedirectClickEvents.AddRange(events);
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
     }
 
     /// <summary>

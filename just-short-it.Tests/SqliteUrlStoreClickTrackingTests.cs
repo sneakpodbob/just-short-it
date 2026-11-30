@@ -1,8 +1,13 @@
 using JustShortIt.Model;
 using JustShortIt.Model.Database;
+using JustShortIt.Pages;
 using JustShortIt.Service;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace JustShortIt.Tests;
@@ -57,23 +62,56 @@ public class SqliteUrlStoreClickTrackingTests
     }
 
     [Test]
-    public async Task LogRedirectClickAsync_StoresReferrerAndSupportsNull()
+    public async Task OnGetAsync_RedirectsBeforeWriting_AndShutdownSavesQueuedClicks()
     {
         await using var fixture = await SqliteFixture.CreateAsync();
         var store = CreateStore(fixture.DbContext);
+        var queue = new RedirectClickQueue();
+        const string referrer = "https://ref.example/path?source=newsletter";
 
         var created = await store.CreateAsync("abc", "https://example.test", DateTime.UtcNow.AddHours(1));
         await Assert.That(created).IsTrue();
 
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        await store.LogRedirectClickAsync("abc", "https://ref.example", now - 1);
-        await store.LogRedirectClickAsync("abc", null, now);
+        var before = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var withReferrer = await CreateIndexPage(store, queue, referrer).OnGetAsync("abc");
+        var withoutReferrer = await CreateIndexPage(store, queue, null).OnGetAsync("abc");
+        var after = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        await Assert.That((withReferrer as RedirectResult)?.Url).IsEqualTo("https://example.test");
+        await Assert.That((withoutReferrer as RedirectResult)?.Url).IsEqualTo("https://example.test");
+        await Assert.That(await store.GetClickCountAsync("abc")).IsEqualTo(0);
 
+        await DrainQueueAsync(fixture, queue);
         var events = await store.GetClickEventsAsync("abc");
 
         await Assert.That(events.Count).IsEqualTo(2);
-        await Assert.That(events[0].Referrer).IsNull();
-        await Assert.That(events[1].Referrer).IsEqualTo("https://ref.example");
+        await Assert.That(events.Count(click => click.Referrer is null)).IsEqualTo(1);
+        await Assert.That(events.Count(click => click.Referrer == referrer)).IsEqualTo(1);
+        foreach (var click in events)
+        {
+            await Assert.That(click.ClickedAtUtc).IsGreaterThanOrEqualTo(before);
+            await Assert.That(click.ClickedAtUtc).IsLessThanOrEqualTo(after);
+        }
+    }
+
+    [Test]
+    public async Task QueuedClick_ForDeletedAndRecreatedId_DoesNotAttachToNewRedirect()
+    {
+        await using var fixture = await SqliteFixture.CreateAsync();
+        var store = CreateStore(fixture.DbContext);
+        var queue = new RedirectClickQueue();
+        var expiresAt = DateTime.UtcNow.AddHours(1);
+
+        await Assert.That(await store.CreateAsync("abc", "https://example.test", expiresAt)).IsTrue();
+        await CreateIndexPage(store, queue, "https://old.example").OnGetAsync("abc");
+        await store.DeleteAsync("abc");
+        await Assert.That(await store.CreateAsync("abc", "https://example.test", expiresAt)).IsTrue();
+        await CreateIndexPage(store, queue, "https://new.example").OnGetAsync("abc");
+
+        await DrainQueueAsync(fixture, queue);
+        var events = await store.GetClickEventsAsync("abc");
+
+        await Assert.That(events.Count).IsEqualTo(1);
+        await Assert.That(events.Single().Referrer).IsEqualTo("https://new.example");
     }
 
     [Test]
@@ -123,8 +161,10 @@ public class SqliteUrlStoreClickTrackingTests
         await Assert.That(created).IsTrue();
 
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        await store.LogRedirectClickAsync("abc", null, now);
-        await store.LogRedirectClickAsync("abc", "https://ref.example", now + 1);
+        fixture.DbContext.RedirectClickEvents.AddRange(
+            new RedirectClickEvent { RedirectId = "abc", ClickedAtUtc = now, Referrer = null },
+            new RedirectClickEvent { RedirectId = "abc", ClickedAtUtc = now + 1, Referrer = "https://ref.example" });
+        await fixture.DbContext.SaveChangesAsync();
 
         await store.DeleteAsync("abc");
 
@@ -178,6 +218,36 @@ public class SqliteUrlStoreClickTrackingTests
             NullLogger<SqliteUrlStore>.Instance);
     }
 
+    private static IndexModel CreateIndexPage(SqliteUrlStore store, RedirectClickQueue queue, string? referrer)
+    {
+        var context = new DefaultHttpContext();
+        if (referrer is not null)
+        {
+            context.Request.Headers.Referer = referrer;
+        }
+
+        return new IndexModel(store, queue, NullLogger<IndexModel>.Instance)
+        {
+            PageContext = new PageContext { HttpContext = context }
+        };
+    }
+
+    private static async Task DrainQueueAsync(SqliteFixture fixture, RedirectClickQueue queue)
+    {
+        var services = new ServiceCollection();
+        services.AddDbContext<JustShortItDbContext>(options => options.UseSqlite(fixture.ConnectionString));
+        services.AddScoped(provider => CreateStore(provider.GetRequiredService<JustShortItDbContext>()));
+
+        await using var provider = services.BuildServiceProvider();
+        using var worker = new RedirectClickWriter(
+            queue,
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<RedirectClickWriter>.Instance);
+        using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await worker.StartAsync(CancellationToken.None);
+        await worker.StopAsync(shutdown.Token);
+    }
+
     private sealed class TestReservedIdProvider(IEnumerable<string> reservedIds) : IReservedIdProvider
     {
         public IReadOnlySet<string> ReservedIds { get; } = new HashSet<string>(reservedIds, StringComparer.OrdinalIgnoreCase);
@@ -192,11 +262,18 @@ public class SqliteUrlStoreClickTrackingTests
         }
 
         private SqliteConnection Connection { get; }
+        public string ConnectionString => Connection.ConnectionString;
         public JustShortItDbContext DbContext { get; }
 
         public static async Task<SqliteFixture> CreateAsync()
         {
-            var connection = new SqliteConnection("Data Source=:memory:");
+            var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+            {
+                DataSource = Guid.NewGuid().ToString(),
+                Mode = SqliteOpenMode.Memory,
+                Cache = SqliteCacheMode.Shared,
+                Pooling = false
+            }.ToString());
             await connection.OpenAsync();
 
             var options = new DbContextOptionsBuilder<JustShortItDbContext>()
