@@ -93,7 +93,6 @@ Alle App-spezifischen Umgebungsvariablen verwenden das Präfix `JSI_`.
 | `Account:PasswordSalt` | `JSI_Account__PasswordSalt` | Ja | leer | Zusätzlicher Salt, der vor dem Hashing an das Passwort angehängt wird. |
 | `Account:SessionVersion` | `JSI_Account__SessionVersion` | Nein | leer | Ein neuer Wert macht beim nächsten Anwendungsstart alle bestehenden Sitzungen ungültig. |
 | `Sqlite:Path` | `JSI_Sqlite__Path` | Nein | `data/justshortit.db` | Pfad zur SQLite-Datei. |
-| `Sqlite:ExpiredIdReuseBlockSeconds` | `JSI_Sqlite__ExpiredIdReuseBlockSeconds` | Nein | `5184000` | Sperrfrist in Sekunden fuer IDs nach natuerlichem Ablauf eines Redirects (Standard: 60 Tage). |
 
 Zusätzlich wichtig:
 
@@ -140,9 +139,9 @@ dotnet run ./Tools/CreateHash.cs
 
 - Redirects können ablaufen (Ablaufzeitpunkt in UTC gespeichert).
 - Abgelaufene Redirects werden stündlich bereinigt.
-- Nach natürlichem Ablauf bleibt die ID für die konfigurierte Sperrfrist blockiert.
-- Nach Ablauf dieser Sperrfrist kann die ID wiederverwendet werden.
-- Manuelles Löschen entfernt Redirect und Sperre sofort, die ID ist dann direkt wieder frei.
+- Nach Ablauf oder manuellem Löschen bleibt die ID 21 Wochen lang für neue Kurzlinks und benutzerdefinierte IDs gesperrt.
+- Sobald die Sperrfrist endet, ist die ID wieder verfügbar. Die stündliche Bereinigung entfernt abgelaufene Sperren.
+- Beim Update werden Sperrfristen für vorhandene Redirects anhand ihres Ablaufdatums aktualisiert. Ältere Sperren ohne zugehörigen Redirect behalten ihr gespeichertes Enddatum.
 - SQLite-Wartung (`VACUUM`) läuft wöchentlich.
 - Klicks auf aktive Kurzlinks werden mit ID, UTC-Zeitstempel und optionalem Referrer in SQLite gespeichert. Ein Hintergrunddienst schreibt sie stapelweise aus einer begrenzten Warteschlange im Arbeitsspeicher. Ist sie voll, warten Anfragen auf einen freien Platz, solange die Verbindung besteht. Beim regulären Beenden versucht der Dienst, alle ausstehenden Klicks zu speichern. Bei einem Absturz oder erzwungenen Stopp können ausstehende Klicks verloren gehen.
 
@@ -343,7 +342,6 @@ All app-specific environment variables use the `JSI_` prefix.
 | `Account:PasswordSalt` | `JSI_Account__PasswordSalt` | Yes | empty | Additional salt appended to password before hashing. |
 | `Account:SessionVersion` | `JSI_Account__SessionVersion` | No | empty | A new value revokes all existing sessions when the app next starts. |
 | `Sqlite:Path` | `JSI_Sqlite__Path` | No | `data/justshortit.db` | Path to the SQLite database file. |
-| `Sqlite:ExpiredIdReuseBlockSeconds` | `JSI_Sqlite__ExpiredIdReuseBlockSeconds` | No | `5184000` | Cooldown in seconds before an expired redirect ID becomes reusable again (default: 60 days). |
 
 Also important:
 
@@ -390,9 +388,9 @@ dotnet run ./Tools/CreateHash.cs
 
 - Redirects may expire (expiration is stored in UTC).
 - Expired redirects are cleaned hourly.
-- After natural expiry, the ID stays blocked for the configured cooldown period.
-- Once that cooldown expires, the ID becomes reusable again.
-- Manual deletion removes both the redirect and any cooldown block immediately.
+- After expiry or manual deletion, the ID is reserved for 21 weeks. This applies to generated IDs and custom aliases.
+- The ID becomes reusable as soon as the cooldown ends. Hourly cleanup removes expired reservations.
+- On upgrade, cooldowns for existing redirects are recalculated from their expiry dates. Older reservations whose redirects are already gone keep their stored deadlines.
 - SQLite maintenance (`VACUUM`) runs weekly.
 - Clicks on active short links are stored in SQLite with the link ID, UTC timestamp, and optional referrer. A background service writes them in batches from a bounded in-memory queue. If it fills, requests wait for space while the client is connected. On graceful shutdown the service tries to save the remaining clicks. A crash or forced stop can lose pending clicks.
 
@@ -477,7 +475,6 @@ Just Short It stores redirects in a SQLite database.
 
 By default the database is created at `data/justshortit.db` relative to the application directory.
 This can be overridden via the `JSI_Sqlite__Path` environment variable.
-The post-expiry ID cooldown is configured via `JSI_Sqlite__ExpiredIdReuseBlockSeconds`.
 
 In containers, `/app/data` is exposed as a volume and `JSI_Sqlite__Path` defaults to `/app/data/justshortit.db`. If redirects should survive container restarts, this volume must be mounted to the host.
 

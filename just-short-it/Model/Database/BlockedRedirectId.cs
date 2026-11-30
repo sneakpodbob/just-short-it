@@ -3,7 +3,7 @@ using System.ComponentModel.DataAnnotations;
 namespace JustShortIt.Model.Database;
 
 /// <summary>
-/// Persistence model for redirect IDs that remain blocked after natural expiry.
+/// Persistence model for redirect IDs reserved until their reuse cooldown ends.
 /// </summary>
 public class BlockedRedirectId
 {

@@ -1,4 +1,3 @@
-using JustShortIt.Model;
 using JustShortIt.Model.Database;
 using JustShortIt.Pages;
 using JustShortIt.Service;
@@ -14,8 +13,6 @@ namespace JustShortIt.Tests;
 
 public class SqliteUrlStoreClickTrackingTests
 {
-    private static readonly SqliteOptions DefaultSqliteOptions = new();
-
     [Test]
     public async Task CreateAsync_OnNewRedirect_SetsCreatedAtUtc()
     {
@@ -38,14 +35,14 @@ public class SqliteUrlStoreClickTrackingTests
     public async Task CreateAsync_WhenRefreshingExpiredRedirect_PreservesCreatedAtUtc()
     {
         await using var fixture = await SqliteFixture.CreateAsync();
-        var oldCreatedAtUtc = DateTimeOffset.UtcNow.AddDays(-3).ToUnixTimeSeconds();
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var oldExpiry = DateTimeOffset.UtcNow.AddDays(-148).ToUnixTimeSeconds();
+        var oldCreatedAtUtc = oldExpiry - 86_400;
 
         fixture.DbContext.Redirects.Add(new StoredUrlRedirect
         {
             Id = "abc",
             Target = "https://old.example",
-            ExpiresAtUtc = now - 100,
+            ExpiresAtUtc = oldExpiry,
             CreatedAtUtc = oldCreatedAtUtc
         });
 
@@ -104,6 +101,9 @@ public class SqliteUrlStoreClickTrackingTests
         await Assert.That(await store.CreateAsync("abc", "https://example.test", expiresAt)).IsTrue();
         await CreateIndexPage(store, queue, "https://old.example").OnGetAsync("abc");
         await store.DeleteAsync("abc");
+        var block = await fixture.DbContext.BlockedRedirectIds.SingleAsync(x => x.Id == "abc");
+        block.ExpiresAtUtc = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 1;
+        await fixture.DbContext.SaveChangesAsync();
         await Assert.That(await store.CreateAsync("abc", "https://example.test", expiresAt)).IsTrue();
         await CreateIndexPage(store, queue, "https://new.example").OnGetAsync("abc");
 
@@ -198,6 +198,9 @@ public class SqliteUrlStoreClickTrackingTests
         fixture.DbContext.RedirectClickEvents.AddRange(
             new RedirectClickEvent { RedirectId = "active", ClickedAtUtc = now - 50, Referrer = null },
             new RedirectClickEvent { RedirectId = "expired", ClickedAtUtc = now - 40, Referrer = null });
+        fixture.DbContext.BlockedRedirectIds.AddRange(
+            new BlockedRedirectId { Id = "expired", ExpiresAtUtc = now - 600 + 12_700_800 },
+            new BlockedRedirectId { Id = "released", ExpiresAtUtc = now - 1 });
         await fixture.DbContext.SaveChangesAsync();
 
         var repository = new SqliteMaintenanceRepository(fixture.DbContext, NullLogger<SqliteMaintenanceRepository>.Instance);
@@ -207,13 +210,15 @@ public class SqliteUrlStoreClickTrackingTests
         await Assert.That(await fixture.DbContext.Redirects.AsNoTracking().AnyAsync(x => x.Id == "expired")).IsFalse();
         await Assert.That(await fixture.DbContext.RedirectClickEvents.AsNoTracking().AnyAsync(x => x.RedirectId == "active")).IsTrue();
         await Assert.That(await fixture.DbContext.RedirectClickEvents.AsNoTracking().AnyAsync(x => x.RedirectId == "expired")).IsFalse();
+        var block = await fixture.DbContext.BlockedRedirectIds.AsNoTracking().SingleAsync();
+        await Assert.That(block.Id).IsEqualTo("expired");
+        await Assert.That(block.ExpiresAtUtc).IsEqualTo(now - 600 + 12_700_800);
     }
 
     private static SqliteUrlStore CreateStore(JustShortItDbContext dbContext)
     {
         return new SqliteUrlStore(
             dbContext,
-            DefaultSqliteOptions,
             new TestReservedIdProvider([]),
             NullLogger<SqliteUrlStore>.Instance);
     }

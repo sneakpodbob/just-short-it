@@ -1,4 +1,3 @@
-using JustShortIt.Model;
 using JustShortIt.Model.Database;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -9,27 +8,24 @@ public class SqliteUrlStore
 {
     private const string IdAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     private const int MaxIdLength = 16;
+    private const long IdReuseCooldownSeconds = 21 * 7 * 24 * 60 * 60;
 
     private readonly JustShortItDbContext _dbContext;
     private readonly ILogger<SqliteUrlStore> _logger;
     private readonly IReservedIdProvider _reservedIdProvider;
-    private readonly SqliteOptions _sqliteOptions;
 
     /// <summary>
     /// Creates a URL store backed by the provided EF Core context.
     /// </summary>
     /// <param name="dbContext">Database context used for redirect queries and updates.</param>
-    /// <param name="sqliteOptions">SQLite-specific options for the URL store. Those contain configuration settings regarding database behavior.</param>
     /// <param name="reservedIdProvider">Provider exposing route-reserved IDs that should never be assigned to redirects.</param>
     /// <param name="logger">Logger used to record redirect creation, deletion, and generation events.</param>
     public SqliteUrlStore(
         JustShortItDbContext dbContext,
-        SqliteOptions sqliteOptions,
         IReservedIdProvider reservedIdProvider,
         ILogger<SqliteUrlStore> logger)
     {
         _dbContext = dbContext;
-        _sqliteOptions = sqliteOptions;
         _reservedIdProvider = reservedIdProvider;
         _logger = logger;
     }
@@ -89,6 +85,7 @@ public class SqliteUrlStore
             return false;
         }
 
+        await using var transaction = await _dbContext.Database.BeginTransactionAsync();
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var expiration = new DateTimeOffset(expirationUtc).ToUnixTimeSeconds();
 
@@ -123,23 +120,12 @@ public class SqliteUrlStore
             });
         }
 
-        var blockExpiration = expiration + _sqliteOptions.ExpiredIdReuseBlockSeconds;
-        if (existingBlock is not null)
-        {
-            existingBlock.ExpiresAtUtc = blockExpiration;
-        }
-        else
-        {
-            _dbContext.BlockedRedirectIds.Add(new BlockedRedirectId
-            {
-                Id = id,
-                ExpiresAtUtc = blockExpiration
-            });
-        }
+        SetBlockExpiration(id, existingBlock, expiration + IdReuseCooldownSeconds);
 
         try
         {
             await _dbContext.SaveChangesAsync();
+            await transaction.CommitAsync();
             
             // ReSharper disable once InvertIf
             if (_logger.IsEnabled(LogLevel.Information))
@@ -165,7 +151,7 @@ public class SqliteUrlStore
     }
 
     /// <summary>
-    /// Deletes a redirect mapping if it exists.
+    /// Deletes a redirect mapping and reserves its ID for the reuse cooldown.
     /// </summary>
     /// <param name="id">Short ID to delete.</param>
     /// <remarks>
@@ -173,27 +159,38 @@ public class SqliteUrlStore
     /// </remarks>
     public async Task DeleteAsync(string id)
     {
+        await using var transaction = await _dbContext.Database.BeginTransactionAsync();
         var existingRedirect = await _dbContext.Redirects.SingleOrDefaultAsync(x => x.Id == id);
-        var existingBlock = await _dbContext.BlockedRedirectIds.SingleOrDefaultAsync(x => x.Id == id);
-
-        if (existingRedirect is null && existingBlock is null)
+        if (existingRedirect is null)
         {
             _logger.LogDebug("Delete requested for missing redirect {RedirectId}; no action taken.", id);
             return;
         }
 
-        if (existingRedirect is not null)
-        {
-            _dbContext.Redirects.Remove(existingRedirect);
-        }
-
-        if (existingBlock is not null)
-        {
-            _dbContext.BlockedRedirectIds.Remove(existingBlock);
-        }
+        var existingBlock = await _dbContext.BlockedRedirectIds.SingleOrDefaultAsync(x => x.Id == id);
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var retiredAt = Math.Min(now, existingRedirect.ExpiresAtUtc);
+        SetBlockExpiration(id, existingBlock, retiredAt + IdReuseCooldownSeconds);
+        _dbContext.Redirects.Remove(existingRedirect);
 
         await _dbContext.SaveChangesAsync();
+        await transaction.CommitAsync();
         _logger.LogInformation("Deleted redirect {RedirectId}.", id);
+    }
+
+    private void SetBlockExpiration(string id, BlockedRedirectId? existingBlock, long expiresAtUtc)
+    {
+        if (existingBlock is not null)
+        {
+            existingBlock.ExpiresAtUtc = expiresAtUtc;
+            return;
+        }
+
+        _dbContext.BlockedRedirectIds.Add(new BlockedRedirectId
+        {
+            Id = id,
+            ExpiresAtUtc = expiresAtUtc
+        });
     }
 
     /// <summary>
@@ -298,8 +295,7 @@ public class SqliteUrlStore
     /// </summary>
     /// <returns>A unique ID composed of characters from the internal alphabet.</returns>
     /// <remarks>
-    /// IDs are generated with increasing length. The generator prefers the shortest available length and ignores
-    /// expired IDs when checking uniqueness.
+    /// The generator prefers the shortest available length and skips active redirects and IDs still in cooldown.
     /// </remarks>
     /// <exception cref="InvalidOperationException">Thrown when no ID can be generated up to the configured max length.</exception>
     public async Task<string> GenerateNewId()

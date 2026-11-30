@@ -1,4 +1,3 @@
-using JustShortIt.Model;
 using JustShortIt.Model.Database;
 using JustShortIt.Service;
 using Microsoft.EntityFrameworkCore;
@@ -9,7 +8,7 @@ namespace JustShortIt.Tests;
 public class SqliteUrlStoreIdGenerationTests
 {
     private const string IdAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    private static readonly SqliteOptions DefaultSqliteOptions = new();
+    private const long TwentyOneWeeksInSeconds = 12_700_800;
     private static readonly IReservedIdProvider EmptyReservedIdProvider = new TestReservedIdProvider([]);
 
     /// <summary>
@@ -261,48 +260,81 @@ public class SqliteUrlStoreIdGenerationTests
     }
 
     /// <summary>
-    /// Verifies manual deletion removes any cooldown block and makes the ID reusable immediately.
+    /// Verifies manual deletion reserves an ID until the cooldown expires.
     /// </summary>
     [Test]
-    public async Task DeleteAsync_RemovesCooldownBlockAndAllowsImmediateReuse()
+    public async Task DeleteAsync_ReservesIdForTwentyOneWeeks()
     {
         await using var dbContext = CreateDbContext();
-        var store = CreateStore(dbContext, new SqliteOptions(ExpiredIdReuseBlockSeconds: 3600));
+        var store = CreateStore(dbContext);
+        var expiration = DateTimeOffset.UtcNow.AddDays(30);
 
-        var created = await store.CreateAsync("abc", "https://example.test", DateTime.UtcNow.AddMinutes(5));
+        var created = await store.CreateAsync("abc", "https://example.test", expiration.UtcDateTime);
         await Assert.That(created).IsTrue();
+        var block = await dbContext.BlockedRedirectIds.SingleAsync(x => x.Id == "abc");
+        await Assert.That(block.ExpiresAtUtc).IsEqualTo(expiration.ToUnixTimeSeconds() + TwentyOneWeeksInSeconds);
+
+        var before = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        await store.DeleteAsync("abc");
+        var after = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var blockedUntil = block.ExpiresAtUtc;
+        await Assert.That(blockedUntil).IsGreaterThanOrEqualTo(before + TwentyOneWeeksInSeconds);
+        await Assert.That(blockedUntil).IsLessThanOrEqualTo(after + TwentyOneWeeksInSeconds);
+        await Assert.That(await store.ExistsAsync("abc")).IsFalse();
+        await Assert.That(await store.CreateAsync("abc", "https://other.example", expiration.UtcDateTime)).IsFalse();
 
         await store.DeleteAsync("abc");
+        var persistedBlock = await dbContext.BlockedRedirectIds.AsNoTracking().SingleAsync(x => x.Id == "abc");
+        await Assert.That(persistedBlock.ExpiresAtUtc).IsEqualTo(blockedUntil);
 
-        var recreated = await store.CreateAsync("abc", "https://other.example", DateTime.UtcNow.AddHours(1));
+        block.ExpiresAtUtc = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 1;
+        await dbContext.SaveChangesAsync();
+        await Assert.That(await store.CreateAsync("abc", "https://other.example", expiration.UtcDateTime)).IsTrue();
+    }
 
-        await Assert.That(recreated).IsTrue();
-        await Assert.That(await dbContext.BlockedRedirectIds.AnyAsync(x => x.Id == "abc")).IsTrue();
+    [Test]
+    public async Task DeleteAsync_WhenRedirectAlreadyExpired_AnchorsCooldownToNaturalExpiry()
+    {
+        await using var dbContext = CreateDbContext();
+        var expiry = DateTimeOffset.UtcNow.AddDays(-1).ToUnixTimeSeconds();
+        dbContext.Redirects.Add(new StoredUrlRedirect
+        {
+            Id = "abc",
+            Target = "https://example.test",
+            ExpiresAtUtc = expiry,
+            CreatedAtUtc = expiry - 60
+        });
+        await dbContext.SaveChangesAsync();
+
+        await CreateStore(dbContext).DeleteAsync("abc");
+
+        var block = await dbContext.BlockedRedirectIds.AsNoTracking().SingleAsync();
+        await Assert.That(block.ExpiresAtUtc).IsEqualTo(expiry + TwentyOneWeeksInSeconds);
     }
 
     private static SqliteUrlStore CreateStore(
         JustShortItDbContext dbContext,
-        SqliteOptions? sqliteOptions = null,
         IReservedIdProvider? reservedIdProvider = null)
     {
         return new SqliteUrlStore(
             dbContext,
-            sqliteOptions ?? DefaultSqliteOptions,
             reservedIdProvider ?? EmptyReservedIdProvider,
             NullLogger<SqliteUrlStore>.Instance);
     }
 
     /// <summary>
-    /// Creates an isolated in-memory EF context for each test to avoid cross-test state leakage.
+    /// Creates an isolated SQLite database for each test.
     /// </summary>
-    /// <returns>A fresh <see cref="JustShortItDbContext"/> backed by a unique in-memory database name.</returns>
     private static JustShortItDbContext CreateDbContext()
     {
         var options = new DbContextOptionsBuilder<JustShortItDbContext>()
-            .UseInMemoryDatabase($"jsi-tests-{Guid.NewGuid()}")
+            .UseSqlite("Data Source=:memory:")
             .Options;
 
-        return new JustShortItDbContext(options);
+        var context = new JustShortItDbContext(options);
+        context.Database.OpenConnection();
+        context.Database.EnsureCreated();
+        return context;
     }
 
     private sealed class TestReservedIdProvider : IReservedIdProvider
