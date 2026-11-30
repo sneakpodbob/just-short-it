@@ -67,9 +67,10 @@ try
     {
         if (!HttpUrl.TryParse(builder.Configuration["BaseUrl"], out baseUrl) ||
             baseUrl.Scheme != Uri.UriSchemeHttps ||
+            baseUrl.AbsolutePath != "/" ||
             baseUrl.UserInfo.Length > 0 || baseUrl.Query.Length > 0 || baseUrl.Fragment.Length > 0)
         {
-            Log.Fatal("Configure JSI_BaseUrl as an absolute HTTPS URL without credentials, a query, or a fragment.");
+            Log.Fatal("Configure JSI_BaseUrl as an absolute HTTPS URL at the host root, without credentials, a query, or a fragment.");
             throw new ApplicationException("Invalid public base URL.");
         }
 

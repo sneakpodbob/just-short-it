@@ -87,7 +87,7 @@ Alle App-spezifischen Umgebungsvariablen verwenden das Präfix `JSI_`.
 
 | Konfigurationsschlüssel | Umgebungsvariable | Pflicht in Production | Standard | Beschreibung |
 | --- | --- | --- | --- | --- |
-| `BaseUrl` | `JSI_BaseUrl` | Ja | leer | Externe HTTPS-Basis-URL für Short-Links. Ein optionaler Pfad wie `/s` bleibt erhalten. |
+| `BaseUrl` | `JSI_BaseUrl` | Ja | leer | Externe HTTPS-Basis-URL am Wurzelpfad des Hosts. |
 | `Account:Username` | `JSI_Account__Username` | Ja | leer | Login-Benutzername. |
 | `Account:PasswordHash` | `JSI_Account__PasswordHash` | Ja | leer | BCrypt-Hash für Passwort + Salt. |
 | `Account:PasswordSalt` | `JSI_Account__PasswordSalt` | Ja | leer | Zusätzlicher Salt, der vor dem Hashing an das Passwort angehängt wird. |
@@ -105,7 +105,7 @@ Zusätzlich wichtig:
   - Standard-Testzugang (`test` / `test`) ist aktiv.
   - CORS erlaubt lokale Origins (`http://localhost:5128`, `https://localhost:7128`).
 - Production:
-  - `BaseUrl` muss eine absolute HTTPS-URL ohne Zugangsdaten, Query oder Fragment sein. Wenn ein Reverse Proxy die App unter einem Pfad bereitstellt, leite Anfragen ohne diesen Präfix an die App weiter.
+  - Stelle die App am Wurzelpfad des Hosts bereit. `BaseUrl` muss eine absolute HTTPS-URL wie `https://short.example` ohne Zugangsdaten, Query oder Fragment sein.
   - Account-Credentials sind erforderlich, sonst Startfehler.
   - CORS emittiert keine Cross-Origin-Header.
 
@@ -351,7 +351,7 @@ All app-specific environment variables use the `JSI_` prefix.
 
 | Configuration key | Environment variable | Required in Production | Default | Description |
 | --- | --- | --- | --- | --- |
-| `BaseUrl` | `JSI_BaseUrl` | Yes | empty | Public HTTPS base URL for short links. An optional path such as `/s` is preserved. |
+| `BaseUrl` | `JSI_BaseUrl` | Yes | empty | Public HTTPS base URL at the host root. |
 | `Account:Username` | `JSI_Account__Username` | Yes | empty | Login username. |
 | `Account:PasswordHash` | `JSI_Account__PasswordHash` | Yes | empty | BCrypt hash of password + salt. |
 | `Account:PasswordSalt` | `JSI_Account__PasswordSalt` | Yes | empty | Additional salt appended to password before hashing. |
@@ -369,7 +369,7 @@ Also important:
   - Built-in test credentials (`test` / `test`) are active.
   - CORS allows local origins (`http://localhost:5128`, `https://localhost:7128`).
 - Production:
-  - `BaseUrl` must be an absolute HTTPS URL without credentials, a query, or a fragment. If the reverse proxy mounts the app under a path prefix, strip that prefix when forwarding requests to the app.
+  - Deploy the app at the host root. `BaseUrl` must be an absolute HTTPS URL such as `https://short.example` without credentials, a query, or a fragment.
   - Account credentials are required, otherwise startup fails.
   - CORS emits no cross-origin headers.
 

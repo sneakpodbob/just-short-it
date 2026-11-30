@@ -261,9 +261,9 @@ public class SqliteUrlStoreIdGenerationTests
     {
         await using var dbContext = CreateDbContext();
         var store = CreateStore(dbContext);
-        var links = new ShortLinkBuilder(new Uri("https://short.example/tools/short"));
+        var links = new ShortLinkBuilder(new Uri("https://short.example"));
         const string target = "https://example.test/path?signature=A%2Fb%3D#section";
-        const string expected = "https://short.example/tools/short/a.b";
+        const string expected = "https://short.example/a.b";
         var create = new UrlsModel(store, links)
         {
             PageContext = new PageContext { HttpContext = new DefaultHttpContext() },
@@ -299,7 +299,7 @@ public class SqliteUrlStoreIdGenerationTests
     }
 
     [Test]
-    public async Task ShortLinks_UseTheDevelopmentPathBaseAndSupportStoredDotAliases()
+    public async Task ShortLinks_UseTheDevelopmentHostRootAndSupportStoredDotAliases()
     {
         var request = new DefaultHttpContext().Request;
         request.Scheme = "http";
@@ -307,8 +307,8 @@ public class SqliteUrlStoreIdGenerationTests
         request.PathBase = new PathString("/tools/short");
         var links = new ShortLinkBuilder(null);
 
-        await Assert.That(links.Build(request, "a")).IsEqualTo("http://localhost:5128/tools/short/a");
-        await Assert.That(links.Build(request, "..")).IsEqualTo("http://localhost:5128/tools/short/?id=..");
+        await Assert.That(links.Build(request, "a")).IsEqualTo("http://localhost:5128/a");
+        await Assert.That(links.Build(request, "..")).IsEqualTo("http://localhost:5128/?id=..");
     }
 
     /// <summary>

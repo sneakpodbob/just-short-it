@@ -6,17 +6,15 @@ namespace JustShortIt.Service;
 
 public sealed class ShortLinkBuilder(Uri? publicBaseUrl)
 {
-    private readonly string? _prefix = publicBaseUrl is null ? null : WithTrailingSlash(publicBaseUrl.AbsoluteUri);
+    private readonly string? _root = publicBaseUrl is null ? null : publicBaseUrl.GetLeftPart(UriPartial.Authority) + "/";
 
     public string Build(HttpRequest request, string id)
     {
-        var prefix = _prefix ?? WithTrailingSlash(UriHelper.BuildAbsolute(request.Scheme, request.Host, request.PathBase));
+        var root = _root ?? UriHelper.BuildAbsolute(request.Scheme, request.Host, path: "/");
 
         // Old databases can contain dot aliases, which browsers normalize when used as path segments.
         return RedirectAlias.IsDotSegment(id)
-            ? QueryHelpers.AddQueryString(prefix, "id", id)
-            : prefix + Uri.EscapeDataString(id);
+            ? QueryHelpers.AddQueryString(root, "id", id)
+            : root + Uri.EscapeDataString(id);
     }
-
-    private static string WithTrailingSlash(string url) => url.EndsWith('/') ? url : url + "/";
 }
