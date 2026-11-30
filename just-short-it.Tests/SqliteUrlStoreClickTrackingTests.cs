@@ -32,30 +32,54 @@ public class SqliteUrlStoreClickTrackingTests
     }
 
     [Test]
-    public async Task CreateAsync_WhenRefreshingExpiredRedirect_PreservesCreatedAtUtc()
+    public async Task CreateAsync_WhenReusingExpiredId_StartsWithFreshHistory()
     {
         await using var fixture = await SqliteFixture.CreateAsync();
         var oldExpiry = DateTimeOffset.UtcNow.AddDays(-148).ToUnixTimeSeconds();
         var oldCreatedAtUtc = oldExpiry - 86_400;
 
-        fixture.DbContext.Redirects.Add(new StoredUrlRedirect
+        var oldRedirect = new StoredUrlRedirect
         {
             Id = "abc",
             Target = "https://old.example",
             ExpiresAtUtc = oldExpiry,
             CreatedAtUtc = oldCreatedAtUtc
+        };
+        fixture.DbContext.Redirects.Add(oldRedirect);
+        fixture.DbContext.BlockedRedirectIds.Add(new BlockedRedirectId
+        {
+            Id = "abc",
+            ExpiresAtUtc = oldExpiry + 12_700_800
         });
-
         await fixture.DbContext.SaveChangesAsync();
 
+        fixture.DbContext.RedirectClickEvents.Add(new RedirectClickEvent
+        {
+            RedirectId = "abc",
+            ClickedAtUtc = oldExpiry - 60,
+            Referrer = "https://old-referrer.example"
+        });
+        await fixture.DbContext.SaveChangesAsync();
+
+        var queue = new RedirectClickQueue();
+        var oldVersion = oldRedirect.ClickTrackingVersion;
+        await queue.EnqueueAsync("abc", oldVersion, "https://queued-referrer.example", oldExpiry - 10);
         var store = CreateStore(fixture.DbContext);
+        var before = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         var created = await store.CreateAsync("abc", "https://new.example", DateTime.UtcNow.AddHours(2));
 
         await Assert.That(created).IsTrue();
 
         var redirect = await fixture.DbContext.Redirects.AsNoTracking().SingleAsync(x => x.Id == "abc");
-        await Assert.That(redirect.CreatedAtUtc).IsEqualTo(oldCreatedAtUtc);
+        await Assert.That(redirect.CreatedAtUtc).IsGreaterThanOrEqualTo(before);
+        await Assert.That(redirect.ClickTrackingVersion).IsNotEqualTo(oldVersion);
         await Assert.That(redirect.Target).IsEqualTo("https://new.example");
+        await Assert.That(await store.GetClickCountAsync("abc")).IsEqualTo(0);
+
+        await CreateIndexPage(store, queue, "https://current-referrer.example").OnGetAsync("abc");
+        await DrainQueueAsync(fixture, queue);
+        var events = await store.GetClickEventsAsync("abc");
+        await Assert.That(events.Single().Referrer).IsEqualTo("https://current-referrer.example");
     }
 
     [Test]

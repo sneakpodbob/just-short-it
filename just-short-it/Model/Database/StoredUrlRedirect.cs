@@ -22,7 +22,7 @@ public class StoredUrlRedirect
     public required long ExpiresAtUtc { get; set; }
 
     [Required]
-    public required long CreatedAtUtc { get; init; }
+    public required long CreatedAtUtc { get; set; }
 
     public Guid ClickTrackingVersion { get; set; } = Guid.NewGuid();
 

@@ -78,7 +78,7 @@ public class SqliteUrlStore
     /// another active redirect or a concurrent write wins the race.
     /// </returns>
     /// <remarks>
-    /// If the ID exists but is expired, the existing row is updated in place rather than creating a second row.
+    /// Reusing an expired ID starts a new redirect and clears its previous click history.
     /// </remarks>
     public async Task<bool> CreateAsync(string id, string target, DateTime expirationUtc)
     {
@@ -106,8 +106,10 @@ public class SqliteUrlStore
 
         if (existingRedirect is not null)
         {
+            await _dbContext.RedirectClickEvents.Where(click => click.RedirectId == id).ExecuteDeleteAsync();
             existingRedirect.Target = target;
             existingRedirect.ExpiresAtUtc = expiration;
+            existingRedirect.CreatedAtUtc = now;
             existingRedirect.ClickTrackingVersion = Guid.NewGuid();
         }
         else
