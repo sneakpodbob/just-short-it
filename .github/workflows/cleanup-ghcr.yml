@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Delete stale container versions
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9.0.0
         env:
           KEEP_LAST: ${{ github.event.inputs.keep_last || '5' }}
           KEEP_DAYS: ${{ github.event.inputs.keep_days || '30' }}
