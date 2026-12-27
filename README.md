@@ -62,7 +62,7 @@ Das ursprüngliche Projekt nutzte die Visual Studio WebCompiler-Erweiterung, um 
 ### Voraussetzungen
 
 - .NET SDK 11.x
-- Node.js 22.x und npm
+- Node.js 26.x und npm
 - Optional: Docker (für Containerbetrieb)
 
 ### Schnellstart (Lokale Entwicklung)
@@ -328,7 +328,7 @@ The original project used the Visual Studio WebCompiler extension to compile `ww
 ### Prerequisites
 
 - .NET SDK 11.x
-- Node.js 22.x and npm
+- Node.js 26.x and npm
 - Optional: Docker (for containerized runs)
 
 ### Quick Start (Local Development)

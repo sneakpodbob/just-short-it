@@ -4,13 +4,16 @@ FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS base
 WORKDIR /app
 EXPOSE 8081
 
+FROM node:26 AS node
+
 FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+	&& ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
 COPY ["JustShortIt.csproj", "."]
 COPY ["package.json", "package-lock.json", "./"]
-RUN apt-get update \
-	&& apt-get install -y --no-install-recommends nodejs npm \
-	&& rm -rf /var/lib/apt/lists/*
 RUN npm ci
 RUN dotnet restore "./JustShortIt.csproj"
 COPY . .
