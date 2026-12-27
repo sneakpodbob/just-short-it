@@ -1,6 +1,6 @@
 # Just Short It
 
-[![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?style=for-the-badge&logo=dotnet)](https://dotnet.microsoft.com/)
+[![.NET 11](https://img.shields.io/badge/.NET-11-512BD4?style=for-the-badge&logo=dotnet)](https://dotnet.microsoft.com/)
 [![Tests](https://img.shields.io/github/actions/workflow/status/sneakpodbob/just-short-it/tests.yml?branch=main&style=for-the-badge&label=tests)](https://github.com/sneakpodbob/just-short-it/actions/workflows/tests.yml)
 [![GHCR](https://img.shields.io/badge/ghcr-package-2496ED?style=for-the-badge&logo=github)](https://github.com/sneakpodbob/just-short-it/pkgs/container/just-short-it)
 
@@ -50,7 +50,7 @@ Dieses Projekt ist ursprünglich ein Fork von [Just Short It](https://github.com
 
 ### Änderungen zum Upstream-Projekt
 
-Das ursprüngliche Projekt nutzte die Visual Studio WebCompiler-Erweiterung, um `wwwroot/css/index.sass` in CSS zu übersetzen, dies wird nun mit Sass-CLI gemacht. Weiterhin habe ich das Projekt auf .NET 10 gehoben und die Redis-Persistenz-Schicht durch SQLite ersetzt.
+Das ursprüngliche Projekt nutzte die Visual Studio WebCompiler-Erweiterung, um `wwwroot/css/index.sass` in CSS zu übersetzen, dies wird nun mit Sass-CLI gemacht. Weiterhin habe ich das Projekt auf .NET 11 gehoben und die Redis-Persistenz-Schicht durch SQLite ersetzt.
 
 ### Architektur
 
@@ -61,7 +61,7 @@ Das ursprüngliche Projekt nutzte die Visual Studio WebCompiler-Erweiterung, um 
 
 ### Voraussetzungen
 
-- .NET SDK 10.x
+- .NET SDK 11.x
 - Node.js 22.x und npm
 - Optional: Docker (für Containerbetrieb)
 
@@ -151,7 +151,8 @@ dotnet run ./Tools/CreateHash.cs
 ### Sass
 
 ```bash
-npm install
+cd just-short-it
+npm ci
 # einmalige Builds
 npm run build:css
 # oder waehrend der Bearbeitung von Styles weiterlaufen lassen
@@ -173,7 +174,7 @@ dotnet test --solution JustShortIt.slnx -c Release
 
 Hinweise:
 
-- Das Testprojekt verwendet TUnit auf .NET 10.
+- Das Testprojekt verwendet TUnit auf .NET 11.
 - Der Build der Web-App beinhaltet den CSS-Build (`npm run build:css`), daher installiert die CI vor `dotnet build` Node-Abhängigkeiten.
 - GitHub Actions Workflow für Tests: `.github/workflows/tests.yml`.
 
@@ -315,7 +316,7 @@ This project originally started as a fork of [Just Short It](https://github.com/
 
 ### Changes compared to upstream
 
-The original project used the Visual Studio WebCompiler extension to compile `wwwroot/css/index.sass` into CSS, this is now handled via Sass CLI. I also upgraded the project to .NET 10 and replaced the Redis persistence layer with SQLite.
+The original project used the Visual Studio WebCompiler extension to compile `wwwroot/css/index.sass` into CSS, this is now handled via Sass CLI. I also upgraded the project to .NET 11 and replaced the Redis persistence layer with SQLite.
 
 ### Architecture
 
@@ -326,7 +327,7 @@ The original project used the Visual Studio WebCompiler extension to compile `ww
 
 ### Prerequisites
 
-- .NET SDK 10.x
+- .NET SDK 11.x
 - Node.js 22.x and npm
 - Optional: Docker (for containerized runs)
 
@@ -416,7 +417,8 @@ dotnet run ./Tools/CreateHash.cs
 ### Sass
 
 ```bash
-npm install
+cd just-short-it
+npm ci
 # one-off builds
 npm run build:css
 # or keep it running while editing styles
@@ -438,7 +440,7 @@ dotnet test --solution JustShortIt.slnx -c Release
 
 Notes:
 
-- The test project uses TUnit on .NET 10.
+- The test project uses TUnit on .NET 11.
 - Building the web project includes CSS compilation (`npm run build:css`), so CI installs Node dependencies before `dotnet build`.
 - GitHub Actions test workflow: `.github/workflows/tests.yml`.
 
